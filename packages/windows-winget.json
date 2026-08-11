@@ -8,6 +8,7 @@
   { "id": "Fastfetch-cli.Fastfetch" },
   { "id": "Git.Git" },
   { "id": "GitHub.Copilot" },
+  { "id": "GitHub.CopilotApp" },
   { "id": "JesseDuffield.lazygit" },
   { "id": "jqlang.jq" },
   { "id": "junegunn.fzf" },
