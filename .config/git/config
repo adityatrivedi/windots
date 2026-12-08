@@ -4,6 +4,8 @@
     email = me@aditya.io
 [includeIf "gitdir/i:q:/"]
     path = ~/.config/git/config-work
+[includeIf "gitdir/i:~/src/"]
+    path = ~/.config/git/config-work
 
 [core]
     safecrlf = warn
