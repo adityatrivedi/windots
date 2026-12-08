@@ -33,10 +33,14 @@ o.hlsearch = true
 o.inccommand = 'split'
 
 -- File handling
+o.autoread = true
 o.undofile = true
 o.swapfile = false
 o.backup = false
 o.hidden = true
+
+-- Disable built-in markdown ftplugin mappings so markdown.nvim owns them
+vim.g.no_markdown_maps = 1
 
 -- Backspace
 o.backspace = 'indent,eol,start' -- Allow backspace on indent, EOL, or insert mode start position

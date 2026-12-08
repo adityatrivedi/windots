@@ -13,8 +13,9 @@ vim.opt.rtp:prepend(lazypath)
 vim.g.mapleader = ' '
 vim.g.maplocalleader = ' '
 
--- core options
+-- core options & autocmds
 require('config.options')
+require('config.autocmds')
 
 -- plugins (auto-imported from lua/plugins/)
 require('lazy').setup('plugins')
