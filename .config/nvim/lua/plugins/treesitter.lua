@@ -53,9 +53,22 @@ return {
     },
   },
   config = function(_, opts)
-    -- Prefer zig as the C compiler for parser builds. It's the smallest, most
-    -- portable option on Windows and is installed via the winget manifest.
-    require('nvim-treesitter.install').compilers = { 'zig' }
+    -- Prefer zig on Windows, but fall back to standard C compilers on Linux/macOS/SSH.
+    local compilers = { 'zig', 'clang', 'gcc', 'cc', 'cl' }
+    require('nvim-treesitter.install').compilers = compilers
+
+    -- Avoid spamming BufReadPost errors when no C compiler is installed on this host.
+    local has_compiler = false
+    for _, c in ipairs(compilers) do
+      if vim.fn.executable(c) == 1 then
+        has_compiler = true
+        break
+      end
+    end
+    if not has_compiler then
+      opts = vim.tbl_extend('force', {}, opts, { ensure_installed = {} })
+    end
+
     require('nvim-treesitter.configs').setup(opts)
   end,
 }
