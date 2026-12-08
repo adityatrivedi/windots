@@ -176,8 +176,17 @@ end, { desc = 'Open line with Markdown list continuation' })
 
 -- Buffer-local <leader>m* Markdown keymaps
 if not vim.g.vscode then
+  local mermaid = require('config.mermaid')
+  mermaid.attach(buf)
+
   map('n', '<leader>mr', '<Cmd>RenderMarkdown toggle<CR>', { desc = 'Toggle RenderMarkdown' })
   map('n', '<leader>mz', '<Cmd>ZenMode<CR>', { desc = 'Toggle ZenMode' })
+  map('n', '<leader>md', function()
+    mermaid.open_float(buf)
+  end, { desc = 'View Mermaid diagram (pannable)' })
+  map('n', '<leader>mD', function()
+    mermaid.toggle(buf)
+  end, { desc = 'Toggle inline Mermaid diagrams' })
 end
 
 map('n', '<leader>mo', markdown_outline, { desc = 'Markdown heading outline' })
