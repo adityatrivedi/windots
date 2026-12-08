@@ -22,8 +22,8 @@ os:
   editPreset: 'nvim'
 git:
   autoFetch: true
-  pagers:
+  diffRenderers:
     - colorArg: always
-      pager: "bat --style=plain --paging=never"
+      command: "bat --style=plain --paging=never"
 quitOnTopLevelReturn: true
 notARepository: "skip"
