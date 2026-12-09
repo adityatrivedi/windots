@@ -95,17 +95,26 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 
 ## Winget manifest
 
-`packages\windows-winget.json` accepts entries with an `id` and an optional `scope`:
+`packages\windows-winget.json` accepts entries with an `id`, an optional `scope`, and optional custom source fields:
 
 ```json
 [
   { "id": "PackageName" },
-  { "id": "PackageName2", "scope": "machine" }
+  { "id": "PackageName2", "scope": "machine" },
+  {
+    "id": "Superlogical.RexServer",
+    "scope": "machine",
+    "source": "rex",
+    "sourceArg": "https://pkgs.superlogical.com/rex/winget",
+    "sourceType": "Microsoft.Rest",
+    "installerType": "msi"
+  }
 ]
 ```
 
 - Entries default to the `user` scope, which does not require elevation.
 - Set `"scope": "machine"` for packages that require machine-level installation.
+- Set `source`, `sourceArg`, and `sourceType` to register an explicit custom winget source before installing, and set `installerType` when a package requires a specific installer format.
 - Edit [packages\windows-winget.json](./packages/windows-winget.json) to add or remove packages.
 - Run `.\bin\install.ps1` to install new entries.
 - Run `.\bin\audit.ps1` to verify the installed packages match the manifest.

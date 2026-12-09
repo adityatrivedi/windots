@@ -74,12 +74,16 @@ Test-Step 'WingetAvailable' {
 
 # 3 Packages installed (includes font)
 Test-Step 'PackagesInstalled' {
-    $list = winget list 2>$null | Out-String
+    $lists = @{ winget = (winget list --accept-source-agreements 2>$null | Out-String) }
     $pkgFile = Join-Path (Split-Path $PSScriptRoot -Parent) 'packages/windows-winget.json'
     $pkgs = Get-Content -Raw -Path $pkgFile | ConvertFrom-Json
     foreach ($pkg in $pkgs) {
         $id = if ($pkg -is [string]) { $pkg } else { $pkg.id }
-        if ($list -notmatch [regex]::Escape($id)) { throw "Missing package: $id" }
+        $src = if ($pkg -is [string] -or -not $pkg.PSObject.Properties['source']) { 'winget' } else { $pkg.source }
+        if (-not $lists.ContainsKey($src)) {
+            $lists[$src] = winget list --source $src --accept-source-agreements 2>$null | Out-String
+        }
+        if ($lists[$src] -notmatch [regex]::Escape($id)) { throw "Missing package: $id" }
     }
 }
 

@@ -32,26 +32,37 @@ try { $raw = Get-Content -Raw -Path $pkgFile | ConvertFrom-Json } catch { Write-
 $entries = @()
 foreach ($e in $raw) {
     if ($e -is [string]) {
-        $entries += [pscustomobject]@{ Id = $e; ExpectedVersion = $null; Pinned = $false }
+        $entries += [pscustomobject]@{ Id = $e; ExpectedVersion = $null; Pinned = $false; Source = 'winget' }
     }
     else {
-        $entries += [pscustomobject]@{ Id = $e.id; ExpectedVersion = $e.version; Pinned = [bool]$e.pinned }
+        $expectedVer = if ($e.PSObject.Properties['version']) { $e.version } else { $null }
+        $isPinned = if ($e.PSObject.Properties['pinned']) { [bool]$e.pinned } else { $false }
+        $src = if ($e.PSObject.Properties['source']) { $e.source } else { 'winget' }
+        $entries += [pscustomobject]@{ Id = $e.id; ExpectedVersion = $expectedVer; Pinned = $isPinned; Source = $src }
     }
 }
 
 ############################################################
 # Snapshot Current State
 ############################################################
-try { $wingetList = winget list --accept-source-agreements 2>$null | Out-String } catch { $wingetList = '' }
+$wingetLists = @{}
+try { $wingetLists['winget'] = winget list --accept-source-agreements 2>$null | Out-String } catch { $wingetLists['winget'] = '' }
+foreach ($src in ($entries.Source | Where-Object { $_ -ne 'winget' } | Select-Object -Unique)) {
+    try { $wingetLists[$src] = winget list --source $src --accept-source-agreements 2>$null | Out-String } catch { $wingetLists[$src] = '' }
+}
 
 ############################################################
 # Functions
 ############################################################
 function Get-WingetInstalledVersion {
-    param([Parameter(Mandatory)][string]$Id)
-    if (-not $wingetList) { return $null }
+    param(
+        [Parameter(Mandatory)][string]$Id,
+        [string]$Source = 'winget'
+    )
+    $snapshot = if ($wingetLists.ContainsKey($Source)) { $wingetLists[$Source] } else { '' }
+    if (-not $snapshot) { return $null }
     # Search snapshot lines for one containing the exact ID token
-    $lines = $wingetList -split "`r?`n"
+    $lines = $snapshot -split "`r?`n"
     $line = $lines | Where-Object { $_ -match "(?i)\b$([regex]::Escape($Id))\b" } | Select-Object -First 1
     if ($line) {
         # Parse winget list output: columns are typically Name | Id | Version | Available | Source
@@ -78,7 +89,7 @@ function Get-WingetInstalledVersion {
 ############################################################
 $result = @()
 foreach ($pkg in $entries) {
-    $installedVer = Get-WingetInstalledVersion $pkg.Id
+    $installedVer = Get-WingetInstalledVersion -Id $pkg.Id -Source $pkg.Source
     $status = if ($installedVer) { 'Installed' } else { 'Missing' }
     $note = ''
     $ok = $true

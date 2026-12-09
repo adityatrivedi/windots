@@ -20,6 +20,13 @@
   { "id": "sharkdp.bat" },
   { "id": "sharkdp.fd" },
   { "id": "Starship.Starship" },
-  { "id": "sxyazi.yazi" },
-  { "id": "wez.wezterm", "scope": "machine" }
+  {
+    "id": "Superlogical.RexServer",
+    "scope": "machine",
+    "source": "rex",
+    "sourceArg": "https://pkgs.superlogical.com/rex/winget",
+    "sourceType": "Microsoft.Rest",
+    "installerType": "msi"
+  },
+  { "id": "sxyazi.yazi" }
 ]
