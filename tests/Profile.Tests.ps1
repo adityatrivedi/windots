@@ -12,7 +12,8 @@ BeforeAll {
             [switch]$NoProfile,
             [switch]$UseDirectCommand,
             [string]$LocalAppDataOverride,
-            [string]$XdgConfigHomeOverride
+            [string]$XdgConfigHomeOverride,
+            [hashtable]$EnvOverrides
         )
 
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -41,6 +42,17 @@ BeforeAll {
         }
         if ($XdgConfigHomeOverride) {
             $psi.EnvironmentVariables['XDG_CONFIG_HOME'] = $XdgConfigHomeOverride
+        }
+        if ($null -ne $EnvOverrides) {
+            foreach ($key in $EnvOverrides.Keys) {
+                $val = $EnvOverrides[$key]
+                if ($null -eq $val) {
+                    $psi.EnvironmentVariables.Remove($key)
+                }
+                else {
+                    $psi.EnvironmentVariables[$key] = [string]$val
+                }
+            }
         }
 
         try {
@@ -276,5 +288,65 @@ Write-Output ("LS=" + `$ls.Definition + "|" + `$ls.Options)
                 $res.StdOut | Should -Match 'LS=Get-ChildItemEza\|None'
             }
         }
+    }
+
+    It 'sets FZF_DEFAULT_COMMAND, FZF_CTRL_T_COMMAND, and FZF_ALT_C_COMMAND using fd when fd is on PATH and respects pre-existing overrides' {
+        $shellExe = if ($script:pwshCmd) { $script:pwshCmd.Source } else { (Get-Process -Id $PID).Path }
+        $isolatedLocal = Join-Path -Path $TestDrive -ChildPath ('fzf_' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $isolatedLocal -Force | Out-Null
+
+        $pathOverride = $env:PATH
+        if (-not (Get-Command -Name 'fd' -ErrorAction SilentlyContinue)) {
+            $shimDir = Join-Path -Path $TestDrive -ChildPath ('fd_shim_' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $shimDir -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path -Path $shimDir -ChildPath 'fd.cmd') -Value '@echo off' -Encoding ASCII
+            $pathOverride = "$shimDir;$env:PATH"
+        }
+
+        $escapedProfile = $script:profilePath -replace "'", "''"
+        $cmd = @"
+. '$escapedProfile'
+Write-Output ("DEFAULT=" + `$env:FZF_DEFAULT_COMMAND)
+Write-Output ("CTRL_T=" + `$env:FZF_CTRL_T_COMMAND)
+Write-Output ("ALT_C=" + `$env:FZF_ALT_C_COMMAND)
+"@
+
+        $resUnset = Invoke-ShellCommand `
+            -FilePath $shellExe `
+            -NoProfile `
+            -LocalAppDataOverride $isolatedLocal `
+            -XdgConfigHomeOverride $script:repoConfigDir `
+            -EnvOverrides @{
+                PATH                = $pathOverride
+                FZF_DEFAULT_COMMAND = $null
+                FZF_CTRL_T_COMMAND  = $null
+                FZF_ALT_C_COMMAND   = $null
+            } `
+            -CommandText $cmd
+
+        $resUnset.ExitCode | Should -Be 0
+        $resUnset.StdErr.Trim() | Should -BeNullOrEmpty
+        $resUnset.StdOut | Should -Match 'DEFAULT=fd .*--hidden.*--follow.*--exclude \.git'
+        $resUnset.StdOut | Should -Match 'CTRL_T=fd .*--hidden.*--follow.*--exclude \.git'
+        $resUnset.StdOut | Should -Match 'ALT_C=fd .*--type d.*--hidden.*--follow.*--exclude \.git'
+
+        $resPreset = Invoke-ShellCommand `
+            -FilePath $shellExe `
+            -NoProfile `
+            -LocalAppDataOverride $isolatedLocal `
+            -XdgConfigHomeOverride $script:repoConfigDir `
+            -EnvOverrides @{
+                PATH                = $pathOverride
+                FZF_DEFAULT_COMMAND = 'custom-default-cmd'
+                FZF_CTRL_T_COMMAND  = 'custom-ctrl-t-cmd'
+                FZF_ALT_C_COMMAND   = 'custom-alt-c-cmd'
+            } `
+            -CommandText $cmd
+
+        $resPreset.ExitCode | Should -Be 0
+        $resPreset.StdErr.Trim() | Should -BeNullOrEmpty
+        $resPreset.StdOut | Should -Match 'DEFAULT=custom-default-cmd'
+        $resPreset.StdOut | Should -Match 'CTRL_T=custom-ctrl-t-cmd'
+        $resPreset.StdOut | Should -Match 'ALT_C=custom-alt-c-cmd'
     }
 }

@@ -28,8 +28,18 @@
 [maintenance]
     auto = true
     strategy = incremental
+[branch]
+    sort = -committerdate
+[diff]
+    algorithm = histogram
+[merge]
+    conflictStyle = zdiff3
+[rerere]
+    enabled = true
 [pull]
     rebase = true
+[push]
+    autoSetupRemote = true
 [rebase]
     autoStash = true
 [init]
@@ -37,7 +47,7 @@
 [color]
     ui = auto
 [status]
-    showsubmoduleSummary = true
+    showSubmoduleSummary = true
 [fetch]
     negotiationAlgorithm = skipping
     parallel = 4

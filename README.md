@@ -13,7 +13,7 @@ Windows dotfiles with an XDG-style layout under `$HOME/.config`.
 - [Updating](#updating)
 - [Repository layout](#repository-layout)
 - [Winget manifest](#winget-manifest)
-- [Audit and self-test](#audit-and-self-test)
+- [Audit, self-test, and validation](#audit-self-test-and-validation)
 - [Revert examples](#revert-examples)
 - [PowerShell profile](#powershell-profile)
 - [Extending](#extending)
@@ -59,9 +59,18 @@ Key flags for `bootstrap.ps1`:
 7. Creates PowerShell profile stubs that dot-source `.config\powershell\profile.ps1`.
 8. Creates symlinks from `.config\*` into `$HOME/.config\*`, and adds an include entry in `%USERPROFILE%\.gitconfig` pointing to `$HOME/.config/git/config`.
 9. Runs `self-test.ps1` when `-Verify` is passed.
-10. Leaves `audit.ps1` available to check package drift later.
+10. Writes timestamped run logs to `%LOCALAPPDATA%\windots\logs`.
+11. Leaves `audit.ps1` available to check package drift later.
 
 ## Updating
+
+To update installed packages, plugins, and caches without running a full bootstrap, run `bin\update.ps1`:
+
+```powershell
+.\bin\update.ps1
+```
+
+`update.ps1` upgrades installed manifest packages with winget, runs `nvim --headless "+Lazy! sync" +qa`, runs `ya pkg upgrade`, and clears `%LOCALAPPDATA%\windots-cache` so cached Starship and zoxide scripts regenerate. Pass `-WhatIf` to preview each step, or pass `-SkipPackages`, `-SkipNvim`, `-SkipYazi`, or `-SkipCacheClear` to skip individual steps.
 
 If you installed with the remote command, re-run it. It downloads the latest archive, overwrites `~/.dotfiles`, and re-runs `bootstrap.ps1`:
 
@@ -79,16 +88,18 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 
 | Path | Purpose |
 | --- | --- |
-| `bin\bootstrap.ps1` | Runs the full setup flow. Supports `-ElevateLink`, `-Verify`, and `-Quiet`. |
+| `bin\bootstrap.ps1` | Runs the full setup flow and writes logs to `%LOCALAPPDATA%\windots\logs`. Supports `-ElevateLink`, `-Verify`, and `-Quiet`. |
 | `bin\install.ps1` | Installs packages and fonts from `packages\windows-winget.json`. |
+| `bin\update.ps1` | Upgrades installed manifest packages, syncs Neovim plugins, upgrades Yazi packages, and clears the shell init cache. Supports `-WhatIf`. |
 | `bin\modules.ps1` | Installs required PowerShell modules in the current-user scope. |
 | `bin\link.ps1` | Creates symlinks in `$HOME/.config` for every entry in `.config\`. |
 | `bin\profile-setup.ps1` | Writes PowerShell profile stubs that dot-source the central profile. |
-| `bin\self-test.ps1` | Verifies symlinks, packages, PowerShell modules, and profile stubs after setup. |
+| `bin\self-test.ps1` | Verifies symlink capability, config links, `XDG_CONFIG_HOME`, Git config include, bat ProgramData link, Windows Terminal theme, packages, PowerShell modules, and profile stubs. |
 | `bin\audit.ps1` | Compares installed packages against `packages\windows-winget.json` and outputs a table or JSON. |
 | `bin\revert.ps1` | Removes links, stubs, or theme changes selectively or with `-All`. Supports `-WhatIf`. |
 | `bin\wt-theme.ps1` | Exports and imports Windows Terminal theme settings. |
 | `bin\_common.ps1` | Shared logging and helper functions used by the other scripts. |
+| `tests\Validate.ps1` | Runs PowerShell 5.1 and 7 syntax checks, `PSScriptAnalyzer`, and the Pester 5 test suite. |
 | `packages\windows-winget.json` | Canonical list of winget package IDs. |
 | `packages\windows-terminal-theme.json` | Exported Windows Terminal color schemes, UI themes, and font defaults. |
 | `.config\` | Tool configuration files linked into `$HOME/.config`. |
@@ -119,15 +130,28 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 - Run `.\bin\install.ps1` to install new entries.
 - Run `.\bin\audit.ps1` to verify the installed packages match the manifest.
 
-## Audit and self-test
+## Audit, self-test, and validation
 
-`self-test.ps1` checks symlinks, installed packages, PowerShell modules, and profile stubs. `audit.ps1` checks whether installed packages match `packages\windows-winget.json`.
+`self-test.ps1` runs ten checks against the local setup:
 
-`audit.ps1` prints a table by default or JSON with `-Json`, and returns one of three exit codes:
+- `SymlinkCapability` tests whether the session can create symlinks.
+- `ConfigLinks` verifies that every directory in `.config\` links from `$HOME/.config` to the repository target.
+- `XdgConfigHome` verifies that the user `XDG_CONFIG_HOME` environment variable is set and points to an existing directory.
+- `GitConfigInclude` verifies that `%USERPROFILE%\.gitconfig` includes `~/.config/git/config`.
+- `ProgramDataBatConfig` warns when `%USERPROFILE%\.config\bat\config` exists and `C:\ProgramData\bat\config` is not a symlink.
+- `WindowsTerminalTheme` warns when Windows Terminal `settings.json` is missing a scheme or theme from `packages\windows-terminal-theme.json`.
+- `WingetAvailable` warns when `winget` is not on `PATH`.
+- `PackagesInstalled` checks every package in `packages\windows-winget.json`.
+- `ModulesInstalled` checks `PSReadLine` and `CompletionPredictor`.
+- `ProfileStub` checks that a PowerShell or WindowsPowerShell profile stub exists.
+
+`audit.ps1` checks whether installed packages match `packages\windows-winget.json`. It prints a table by default or JSON with `-Json`, and it returns one of three exit codes:
 
 - `0` when all manifest packages are installed.
 - `1` when packages are missing or drifted.
 - `2` when the manifest is invalid or an internal error occurs.
+
+`tests\Validate.ps1` parses all PowerShell scripts in both PowerShell 7 and Windows PowerShell 5.1, runs `PSScriptAnalyzer`, and executes the Pester 5 test suite. Pass `-IncludeLive` to run tests that inspect the local machine.
 
 Examples:
 
@@ -135,6 +159,8 @@ Examples:
 .\bin\self-test.ps1
 .\bin\audit.ps1
 .\bin\audit.ps1 -Json | Out-File audit.json
+pwsh -NoProfile -File .\tests\Validate.ps1
+pwsh -NoProfile -File .\tests\Validate.ps1 -IncludeLive
 ```
 
 ## Revert examples
@@ -159,10 +185,11 @@ Remove only the `.config` symlinks:
 
 ## PowerShell profile
 
-The central profile lives at `.config\powershell\profile.ps1`. It sets up four areas:
+The central profile lives at `.config\powershell\profile.ps1`. It sets up five areas:
 
 - Sets `XDG_CONFIG_HOME`, `EDITOR`, and `PAGER`.
 - Initializes `starship`, `zoxide`, `eza`, and `bat` when those binaries are on `PATH`.
+- Sets `FZF_DEFAULT_COMMAND`, `FZF_CTRL_T_COMMAND`, and `FZF_ALT_C_COMMAND` using `fd` when `fd` is on `PATH` and those variables are unset.
 - Configures Starship, PSReadLine, and CompletionPredictor.
 - Defines a guarded module import helper and a profile reload helper.
 

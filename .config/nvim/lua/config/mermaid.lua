@@ -439,7 +439,7 @@ function M.open_float(buf)
       col = math.floor((vim.o.columns - width) / 2),
       style = 'minimal',
       border = 'rounded',
-      title = string.format(' Mermaid (%dx%d) — H/L fast pan, q close ', entry.max_width, #entry.lines),
+      title = string.format(' Mermaid (%dx%d) — H/L or ←/→ fast pan, q close ', entry.max_width, #entry.lines),
       title_pos = 'center',
     })
 
@@ -456,6 +456,8 @@ function M.open_float(buf)
     vim.keymap.set('n', '<Esc>', close, opts)
     vim.keymap.set('n', 'H', '20zh', opts)
     vim.keymap.set('n', 'L', '20zl', opts)
+    vim.keymap.set('n', '<Left>', '20zh', opts)
+    vim.keymap.set('n', '<Right>', '20zl', opts)
   end)
 end
 

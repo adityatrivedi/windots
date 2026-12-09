@@ -6,6 +6,9 @@
 *.psm1 text eol=lf
 *.psd1 text eol=lf
 
+# Lua scripts should use LF
+*.lua text eol=lf
+
 # JSON files should use LF
 *.json text eol=lf
 

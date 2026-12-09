@@ -131,4 +131,24 @@ Describe 'Package and theme manifests' {
             @($themeKeys) | Should -Not -Contain 'lightTheme'
         }
     }
+
+    Context 'Tracked line endings' {
+        It 'uses LF (no CRLF) across all tracked .ps1, .lua, .json, .toml, .yml, and .md files' {
+            $tracked = @(git -C $script:repoRoot ls-files -- '*.ps1' '*.lua' '*.json' '*.toml' '*.yml' '*.md')
+            $LASTEXITCODE | Should -Be 0
+            $tracked.Count | Should -BeGreaterThan 0
+
+            $crlfFiles = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($relPath in $tracked) {
+                $fullPath = Join-Path -Path $script:repoRoot -ChildPath ($relPath -replace '/', '\')
+                if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { continue }
+                $text = [System.IO.File]::ReadAllText($fullPath, [System.Text.Encoding]::UTF8)
+                if ($text.IndexOf("`r`n", [System.StringComparison]::Ordinal) -ge 0) {
+                    $crlfFiles.Add($relPath)
+                }
+            }
+
+            $crlfFiles.Count | Should -Be 0 -Because ("Tracked files with CRLF line endings: " + ($crlfFiles -join ', '))
+        }
+    }
 }

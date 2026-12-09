@@ -132,6 +132,12 @@ if (Test-Cmd zoxide) {
     catch { Write-Verbose ("Zoxide init failed: " + $_.Exception.Message) }
 }
 
+if (Test-Cmd fd) {
+    if (-not $env:FZF_DEFAULT_COMMAND) { $env:FZF_DEFAULT_COMMAND = 'fd --type f --strip-cwd-prefix --hidden --follow --exclude .git' }
+    if (-not $env:FZF_CTRL_T_COMMAND)  { $env:FZF_CTRL_T_COMMAND  = $env:FZF_DEFAULT_COMMAND }
+    if (-not $env:FZF_ALT_C_COMMAND)   { $env:FZF_ALT_C_COMMAND   = 'fd --type d --strip-cwd-prefix --hidden --follow --exclude .git' }
+}
+
 ############################################################
 # 3. Line Editing / Prediction (synchronous — needed for input)
 ############################################################
