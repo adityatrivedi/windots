@@ -1,5 +1,7 @@
 # WinDots
 
+[![Validate](https://github.com/adityatrivedi/windots/actions/workflows/validate.yml/badge.svg)](https://github.com/adityatrivedi/windots/actions/workflows/validate.yml)
+
 Windows dotfiles with an XDG-style layout under `$HOME/.config`.
 
 - Links tool configurations with symlinks and requests elevation only when symlink creation requires it.
