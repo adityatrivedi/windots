@@ -1,116 +1,101 @@
-# WinDots (Windows Dotfiles)
+# WinDots
 
-Opinionated, Windows only dotfiles with:
+Windows dotfiles with an XDG-style layout under `$HOME/.config`.
 
-- XDG-style layout rooted at `%USERPROFILE%` (`$HOME/.config` is enforced)
-- Symlink-only linking with minimal, scoped elevation
-- Reproducible package provisioning via a single Winget manifest
-- Central PowerShell profile (shared between all tools like Visual Studio Code, PowerShell 5.x, and PowerShell 7.x)
+- Links tool configurations with symlinks and requests elevation only when symlink creation requires it.
+- Installs packages from a single winget manifest.
+- Shares one PowerShell profile across PowerShell 5.x, PowerShell 7.x, and Visual Studio Code.
 
-## Table of Contents
+## Table of contents
 
-- [WinDots (Windows Dotfiles)](#windots-windows-dotfiles)
-  - [Table of Contents](#table-of-contents)
-  - [Quick Start](#quick-start)
-  - [What Bootstrap Does](#what-bootstrap-does)
-  - [Updating](#updating)
-  - [Repository Layout](#repository-layout)
-  - [Winget Manifest](#winget-manifest)
-  - [Audit \& Self-Test](#audit--self-test)
-  - [Revert Examples](#revert-examples)
-  - [PowerShell Profile](#powershell-profile)
-  - [Extending](#extending)
-  - [License](#license)
+- [Quick start](#quick-start)
+- [What bootstrap.ps1 does](#what-bootstrapps1-does)
+- [Updating](#updating)
+- [Repository layout](#repository-layout)
+- [Winget manifest](#winget-manifest)
+- [Audit and self-test](#audit-and-self-test)
+- [Revert examples](#revert-examples)
+- [PowerShell profile](#powershell-profile)
+- [Extending](#extending)
+- [Windows Terminal theme](#windows-terminal-theme)
+- [License](#license)
 
----
+## Quick start
 
-## Quick Start
-
-One‑liner
+Run the remote installer in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/adityatrivedi/windots/main/bin/bootstrap.ps1 | iex
 ```
 
-Already cloned / extracted:
+If you already cloned the repository, run `bootstrap.ps1` from the repository root:
 
 ```powershell
-./bin/bootstrap.ps1 -ElevateLink -Verify -Quiet
+.\bin\bootstrap.ps1 -ElevateLink -Verify -Quiet
 ```
 
-Show help / options:
+Print usage help and available options:
 
 ```powershell
-./bin/bootstrap.ps1 -Help
+.\bin\bootstrap.ps1 -Help
 ```
 
-Key bootstrap flags:
+Key flags for `bootstrap.ps1`:
 
-- `-ElevateLink` Elevate only if needed for symlink creation
-- `-Verify` Run self-test at end
-- `-Quiet` Suppress informational logs
-- `-WhatIf` / `-Verbose` Standard PowerShell diagnostics where supported
-- `-Help` (or `-?`) Show usage summary and exit
+- `-ElevateLink` requests elevation only if non-admin symlink creation fails.
+- `-Verify` runs `self-test.ps1` after setup finishes.
+- `-Quiet` suppresses informational log output.
+- `-WhatIf` and `-Verbose` enable standard PowerShell dry-run and diagnostic output where supported.
+- `-Help` or `-?` prints the usage summary and exits.
 
----
+## What bootstrap.ps1 does
 
-## What Bootstrap Does
-
-1. Detects / enables Developer Mode (only that step may elevate)
-2. Verifies functional non-admin symlink capability (falls back to elevated link if permitted)
-3. Normalizes environment (sets `XDG_CONFIG_HOME`, ensures consistent `$HOME/.config`)
-4. Installs winget (App Installer) automatically if not already present
-5. Installs Winget packages from manifest (idempotent, skip if already present)
-6. Installs required PowerShell modules (PSReadLine, CompletionPredictor) in current user scope
-7. Creates profile stubs that dot-source the central profile
-8. Links repo `.config/*` into `$HOME/.config/*` via symbolic links
-
-- Also ensures `%USERPROFILE%\.gitconfig` includes `~/.config/git/config` so Git reads the XDG config
-
-9. Runs optional verification (`self-test.ps1`) if `-Verify`
-10. Provides audit tooling to detect drift later (`audit.ps1`)
-
----
+1. Detects whether Developer Mode is enabled and may elevate to enable it.
+2. Tests non-admin symlink creation and falls back to an elevated run when `-ElevateLink` is set.
+3. Sets `XDG_CONFIG_HOME` to `$HOME/.config` and creates the directory if it is missing.
+4. Installs winget via App Installer if winget is not present.
+5. Installs packages listed in `packages\windows-winget.json` and skips packages that are already installed.
+6. Installs the `PSReadLine` and `CompletionPredictor` PowerShell modules in the current-user scope.
+7. Creates PowerShell profile stubs that dot-source `.config\powershell\profile.ps1`.
+8. Creates symlinks from `.config\*` into `$HOME/.config\*`, and adds an include entry in `%USERPROFILE%\.gitconfig` pointing to `$HOME/.config/git/config`.
+9. Runs `self-test.ps1` when `-Verify` is passed.
+10. Leaves `audit.ps1` available to check package drift later.
 
 ## Updating
 
-**One-liner users:** Re-run the one-liner — it re-downloads the latest archive, overwrites `~/.dotfiles`, and re-runs bootstrap (fully idempotent):
+If you installed with the remote command, re-run it. It downloads the latest archive, overwrites `~/.dotfiles`, and re-runs `bootstrap.ps1`:
 
 ```powershell
 irm https://raw.githubusercontent.com/adityatrivedi/windots/main/bin/bootstrap.ps1 | iex
 ```
 
-**Clone users:** Pull the latest changes and re-run bootstrap:
+If you cloned the repository, pull the latest commits and re-run `bootstrap.ps1`:
 
 ```powershell
-git pull && ./bin/bootstrap.ps1 -ElevateLink -Verify
+git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 ```
 
----
+## Repository layout
 
-## Repository Layout
+| Path | Purpose |
+| --- | --- |
+| `bin\bootstrap.ps1` | Runs the full setup flow. Supports `-ElevateLink`, `-Verify`, and `-Quiet`. |
+| `bin\install.ps1` | Installs packages and fonts from `packages\windows-winget.json`. |
+| `bin\modules.ps1` | Installs required PowerShell modules in the current-user scope. |
+| `bin\link.ps1` | Creates symlinks in `$HOME/.config` for every entry in `.config\`. |
+| `bin\profile-setup.ps1` | Writes PowerShell profile stubs that dot-source the central profile. |
+| `bin\self-test.ps1` | Verifies symlinks, packages, PowerShell modules, and profile stubs after setup. |
+| `bin\audit.ps1` | Compares installed packages against `packages\windows-winget.json` and outputs a table or JSON. |
+| `bin\revert.ps1` | Removes links, stubs, or theme changes selectively or with `-All`. Supports `-WhatIf`. |
+| `bin\wt-theme.ps1` | Exports and imports Windows Terminal theme settings. |
+| `bin\_common.ps1` | Shared logging and helper functions used by the other scripts. |
+| `packages\windows-winget.json` | Canonical list of winget package IDs. |
+| `packages\windows-terminal-theme.json` | Exported Windows Terminal color schemes, UI themes, and font defaults. |
+| `.config\` | Tool configuration files linked into `$HOME/.config`. |
 
-| Path / Script                  | Purpose                                                            |
-| ------------------------------ | ------------------------------------------------------------------ |
-| `bin/bootstrap.ps1`            | Orchestrates full setup; supports `-ElevateLink -Verify -Quiet`.   |
-| `bin/install.ps1`              | Package installation from Winget manifest (including fonts).       |
-| `bin/modules.ps1`              | Ensures required PS modules (current-user scope).                  |
-| `bin/link.ps1`                 | Creates symlinks for all `.config` entries.                        |
-| `bin/profile-setup.ps1`        | Installs PowerShell profile stubs.                                 |
-| `bin/self-test.ps1`            | Post-setup validation (symlink, packages, modules, profile).       |
-| `bin/audit.ps1`                | Drift detection vs. manifest (JSON or table output).               |
-| `bin/revert.ps1`               | Selective or full cleanup (`-All`, supports `-WhatIf`).            |
-| `bin/wt-theme.ps1`             | Windows Terminal theme export/import.                              |
-| `bin/_common.ps1`              | Shared logging & helpers.                                          |
-| `packages/windows-winget.json` | Canonical package ID list.                                         |
-| `packages/windows-terminal-theme.json` | Exported Windows Terminal theme data.                    |
-| `.config/`                     | Tool configuration directory (XDG-style).                          |
+## Winget manifest
 
----
-
-## Winget Manifest
-
-Package manifest format supports both simple and extended entries:
+`packages\windows-winget.json` accepts entries with an `id` and an optional `scope`:
 
 ```json
 [
@@ -119,103 +104,89 @@ Package manifest format supports both simple and extended entries:
 ]
 ```
 
-- Default scope is `user` (no elevation required)
-- Specify `"scope": "machine"` for packages that require machine-level installation
-- Edit [windows-winget.json](./packages/windows-winget.json) to add/remove packages
-- Run `./bin/install.ps1` to install new packages
-- Run `./bin/audit.ps1` to verify current state
+- Entries default to the `user` scope, which does not require elevation.
+- Set `"scope": "machine"` for packages that require machine-level installation.
+- Edit [packages\windows-winget.json](./packages/windows-winget.json) to add or remove packages.
+- Run `.\bin\install.ps1` to install new entries.
+- Run `.\bin\audit.ps1` to verify the installed packages match the manifest.
 
----
+## Audit and self-test
 
-## Audit & Self-Test
+`self-test.ps1` checks symlinks, installed packages, PowerShell modules, and profile stubs. `audit.ps1` checks whether installed packages match `packages\windows-winget.json`.
 
-Self-test highlights environment readiness. Audit focuses on package drift.
+`audit.ps1` prints a table by default or JSON with `-Json`, and returns one of three exit codes:
 
-Audit outputs table or JSON (`-Json`) and exit codes:
-
-- `0` OK
-- `1` Drift / missing packages
-- `2` Manifest or internal error
+- `0` when all manifest packages are installed.
+- `1` when packages are missing or drifted.
+- `2` when the manifest is invalid or an internal error occurs.
 
 Examples:
 
 ```powershell
-./bin/self-test.ps1
-./bin/audit.ps1
-./bin/audit.ps1 -Json | Out-File audit.json
+.\bin\self-test.ps1
+.\bin\audit.ps1
+.\bin\audit.ps1 -Json | Out-File audit.json
 ```
 
----
+## Revert examples
 
-## Revert Examples
-
-Dry run everything:
+Preview a full cleanup without making changes:
 
 ```powershell
 .\bin\revert.ps1 -All -WhatIf
 ```
 
-Actual cleanup:
+Run a full cleanup:
 
 ```powershell
 .\bin\revert.ps1 -All
 ```
 
-Selective (links only):
+Remove only the `.config` symlinks:
 
 ```powershell
 .\bin\revert.ps1 -RemoveLinks
 ```
 
----
+## PowerShell profile
 
-## PowerShell Profile
+The central profile lives at `.config\powershell\profile.ps1`. It sets up four areas:
 
-Central profile lives under `.config\powershell\profile.ps1` and initializes:
+- Sets `XDG_CONFIG_HOME`, `EDITOR`, and `PAGER`.
+- Initializes `starship`, `zoxide`, `eza`, and `bat` when those binaries are on `PATH`.
+- Configures Starship, PSReadLine, and CompletionPredictor.
+- Defines a guarded module import helper and a profile reload helper.
 
-- Environment: `XDG_CONFIG_HOME`, `EDITOR`, `PAGER`
-- Utility binaries: starship, zoxide, eza, bat (if present)
-- Prompt & completions: Starship, PSReadLine, prediction source
-- Safe module import wrapper & profile reload helper
-
-Profile stubs (Documents profiles) simply dot-source this central file and are removed by `revert.ps1`.
-
----
+The Documents profile stubs dot-source `.config\powershell\profile.ps1`. Running `.\bin\revert.ps1` removes those stubs.
 
 ## Extending
 
-Add config: place under `.config\<tool>` → rerun `.\bin\link.ps1 -Force`.
+- To add a tool configuration, place it under `.config\<tool>` and run `.\bin\link.ps1 -Force`.
+- To add a package, edit `packages\windows-winget.json`, run `.\bin\install.ps1`, and verify with `.\bin\audit.ps1`.
+- To add shell startup logic, add a guarded `Initialize-*` function to `.config\powershell\profile.ps1` so missing tools do not break startup.
 
-Add package: modify manifest → run `.\bin\install.ps1` → verify with `.\bin\audit.ps1`.
+## Windows Terminal theme
 
-Add initialization logic: extend central profile with guarded `Initialize-*` functions (keep vendor init isolated & optional).
-
----
-
-## Windows Terminal Theme
-
-Theme data (color schemes, UI themes, profile defaults for colorScheme and font) is stored in `packages/windows-terminal-theme.json` and applied automatically during bootstrap.
+`bootstrap.ps1` imports Windows Terminal color schemes, UI themes, and default font settings from `packages\windows-terminal-theme.json`.
 
 Export the theme from your current machine:
 
 ```powershell
-./bin/wt-theme.ps1 -Export
+.\bin\wt-theme.ps1 -Export
 ```
 
-Import on another machine (also runs during bootstrap):
+Import the saved theme on another machine:
 
 ```powershell
-./bin/wt-theme.ps1 -Import
+.\bin\wt-theme.ps1 -Import
 ```
 
-Revert (remove imported theme from Windows Terminal):
+Remove the imported theme from Windows Terminal:
 
 ```powershell
 .\bin\revert.ps1 -RevertTheme
 ```
 
----
-
 ## License
 
-See [`LICENSE`](./LICENSE) for full text.
+See [LICENSE](./LICENSE) for the full license text.
