@@ -1,0 +1,4 @@
+# Work Git identity (copy to config-work.local or run .\bin\git-identity.ps1)
+[user]
+    name = Your Name
+    email = you@company.com

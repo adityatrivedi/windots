@@ -1,0 +1,4 @@
+# Personal Git identity (copy to config.local or run .\bin\git-identity.ps1)
+[user]
+    name = Your Name
+    email = you@example.com

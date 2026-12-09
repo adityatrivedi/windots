@@ -4,8 +4,9 @@ Runs post-bootstrap validation tests.
 
 .DESCRIPTION
 Executes a series of idempotent checks (symlink capability, config links, XDG
-environment, git config include, bat ProgramData link, Windows Terminal theme,
-packages, modules, profile stubs) and reports pass/warn/fail results with exit codes.
+environment, git config include, git local identity, bat ProgramData link,
+Windows Terminal theme, packages, modules, profile stubs) and reports
+pass/warn/fail results with exit codes.
 #>
 [CmdletBinding()]
 param(
@@ -13,6 +14,7 @@ param(
     [string]$TargetHomePath,
     [string]$TargetDocumentsPath,
     [string]$SettingsPath,
+    [string]$GitLocalConfigPath,
     [switch]$SkipPackages,
     [switch]$SkipModules
 )
@@ -236,7 +238,29 @@ Test-Step 'GitConfigInclude' {
     }
 }
 
-# 9 ProgramData bat config symlink (skipped when -TargetHomePath is explicitly passed for isolated testing)
+# 9 Git local identity configured
+Test-Step 'GitIdentityConfigured' {
+    $gitLocal = if ($GitLocalConfigPath) {
+        $GitLocalConfigPath
+    }
+    else {
+        Join-Path -Path $homePath -ChildPath '.config\git\config.local'
+    }
+    if (-not (Test-Path -LiteralPath $gitLocal -PathType Leaf)) {
+        throw "Local Git identity not found: $gitLocal (run .\bin\git-identity.ps1)"
+    }
+    $content = Get-Content -Raw -LiteralPath $gitLocal -ErrorAction Stop
+    $match = [regex]::Match($content, '(?im)^\s*email\s*=\s*(?<email>.+?)\s*$')
+    if (-not $match.Success) {
+        throw "Missing email setting in $gitLocal (run .\bin\git-identity.ps1)"
+    }
+    $email = $match.Groups['email'].Value.Trim().Trim('"', "'")
+    if ([string]::IsNullOrWhiteSpace($email) -or $email -ieq 'you@example.com' -or $email -ieq 'you@company.com') {
+        throw "Placeholder email found in $gitLocal (run .\bin\git-identity.ps1)"
+    }
+} -WarnOnFail
+
+# 10 ProgramData bat config symlink (skipped when -TargetHomePath is explicitly passed for isolated testing)
 if ([string]::IsNullOrWhiteSpace($TargetHomePath)) {
     Test-Step 'ProgramDataBatConfig' {
         $userBatConfig = Join-Path -Path $homeConfig -ChildPath 'bat\config'
@@ -254,7 +278,7 @@ if ([string]::IsNullOrWhiteSpace($TargetHomePath)) {
     } -WarnOnFail
 }
 
-# 10 Windows Terminal theme entries present in settings.json
+# 11 Windows Terminal theme entries present in settings.json
 Test-Step 'WindowsTerminalTheme' {
     $wtSettings = Resolve-WTSettingsPath -OverridePath $SettingsPath
     if (-not $wtSettings) {

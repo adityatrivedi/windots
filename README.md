@@ -10,6 +10,7 @@ Windows dotfiles with an XDG-style layout under `$HOME/.config`.
 
 - [Quick start](#quick-start)
 - [What bootstrap.ps1 does](#what-bootstrapps1-does)
+- [Git identity](#git-identity)
 - [Updating](#updating)
 - [Repository layout](#repository-layout)
 - [Winget manifest](#winget-manifest)
@@ -44,6 +45,10 @@ Key flags for `bootstrap.ps1`:
 
 - `-ElevateLink` requests elevation only if non-admin symlink creation fails.
 - `-Verify` runs `self-test.ps1` after setup finishes.
+- `-GitName` sets the personal Git `user.name` in `$HOME/.config/git/config.local`.
+- `-GitEmail` sets the personal Git `user.email` in `$HOME/.config/git/config.local`.
+- `-WorkGitEmail` sets the work Git `user.email` in `$HOME/.config/git/config-work.local`.
+- `-NonInteractive` skips interactive prompts during bootstrap.
 - `-Quiet` suppresses informational log output.
 - `-WhatIf` and `-Verbose` enable standard PowerShell dry-run and diagnostic output where supported.
 - `-Help` or `-?` prints the usage summary and exits.
@@ -58,9 +63,31 @@ Key flags for `bootstrap.ps1`:
 6. Installs the `PSReadLine` and `CompletionPredictor` PowerShell modules in the current-user scope.
 7. Creates PowerShell profile stubs that dot-source `.config\powershell\profile.ps1`.
 8. Creates symlinks from `.config\*` into `$HOME/.config\*`, and adds an include entry in `%USERPROFILE%\.gitconfig` pointing to `$HOME/.config/git/config`.
-9. Runs `self-test.ps1` when `-Verify` is passed.
-10. Writes timestamped run logs to `%LOCALAPPDATA%\windots\logs`.
-11. Leaves `audit.ps1` available to check package drift later.
+9. Calls `git-identity.ps1` to configure untracked local Git identity files in `$HOME/.config/git`.
+10. Runs `self-test.ps1` when `-Verify` is passed.
+11. Writes timestamped run logs to `%LOCALAPPDATA%\windots\logs`.
+12. Leaves `audit.ps1` available to check package drift later.
+
+## Git identity
+
+Tracked `.config\git\config` contains no email addresses. It includes `~/.config/git/config.local` for personal repositories and `~/.config/git/config-work.local` for repositories under `q:/` and `~/src/`. Both `.local` files stay ignored by Git, while `.config\git\config.local.example` and `.config\git\config-work.local.example` remain tracked as templates.
+
+Run `bin\git-identity.ps1` to create or update the local identity files:
+
+```powershell
+.\bin\git-identity.ps1 -GitName "Your Name" -GitEmail "you@example.com" -WorkGitEmail "you@company.com"
+```
+
+`bin\git-identity.ps1` accepts `-GitName`, `-GitEmail`, `-WorkGitEmail`, `-WorkGitName`, `-TargetConfigDir`, `-NonInteractive`, `-Force`, `-Quiet`, and `-WhatIf`. CLI parameters take precedence over the `WINDOTS_GIT_NAME`, `WINDOTS_GIT_EMAIL`, `WINDOTS_WORK_GIT_EMAIL`, and `WINDOTS_WORK_GIT_NAME` environment variables. In an interactive shell without arguments, the script prompts for each value. In a non-interactive shell without arguments, the script exits `0` and prints the setup commands without hanging. Existing `config.local` files stay untouched unless you pass `-Force`.
+
+For remote installs with `irm | iex`, export the environment variables before running the bootstrap command:
+
+```powershell
+$env:WINDOTS_GIT_NAME = "Your Name"
+$env:WINDOTS_GIT_EMAIL = "you@example.com"
+$env:WINDOTS_WORK_GIT_EMAIL = "you@company.com"
+irm https://raw.githubusercontent.com/adityatrivedi/windots/main/bin/bootstrap.ps1 | iex
+```
 
 ## Updating
 
@@ -88,13 +115,14 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 
 | Path | Purpose |
 | --- | --- |
-| `bin\bootstrap.ps1` | Runs the full setup flow and writes logs to `%LOCALAPPDATA%\windots\logs`. Supports `-ElevateLink`, `-Verify`, and `-Quiet`. |
+| `bin\bootstrap.ps1` | Runs the full setup flow and writes logs to `%LOCALAPPDATA%\windots\logs`. Supports `-ElevateLink`, `-Verify`, `-GitName`, `-GitEmail`, `-WorkGitEmail`, `-NonInteractive`, and `-Quiet`. |
 | `bin\install.ps1` | Installs packages and fonts from `packages\windows-winget.json`. |
 | `bin\update.ps1` | Upgrades installed manifest packages, syncs Neovim plugins, upgrades Yazi packages, and clears the shell init cache. Supports `-WhatIf`. |
 | `bin\modules.ps1` | Installs required PowerShell modules in the current-user scope. |
 | `bin\link.ps1` | Creates symlinks in `$HOME/.config` for every entry in `.config\`. |
+| `bin\git-identity.ps1` | Writes untracked personal and work Git identity files in `$HOME/.config/git`. Supports CLI parameters, `WINDOTS_GIT_*` environment variables, interactive prompts, `-NonInteractive`, `-Force`, and `-WhatIf`. |
 | `bin\profile-setup.ps1` | Writes PowerShell profile stubs that dot-source the central profile. |
-| `bin\self-test.ps1` | Verifies symlink capability, config links, `XDG_CONFIG_HOME`, Git config include, bat ProgramData link, Windows Terminal theme, packages, PowerShell modules, and profile stubs. |
+| `bin\self-test.ps1` | Verifies symlink capability, config links, `XDG_CONFIG_HOME`, Git config include, Git local identity, bat ProgramData link, Windows Terminal theme, packages, PowerShell modules, and profile stubs. |
 | `bin\audit.ps1` | Compares installed packages against `packages\windows-winget.json` and outputs a table or JSON. |
 | `bin\revert.ps1` | Removes links, stubs, or theme changes selectively or with `-All`. Supports `-WhatIf`. |
 | `bin\wt-theme.ps1` | Exports and imports Windows Terminal theme settings. |
@@ -132,12 +160,13 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 
 ## Audit, self-test, and validation
 
-`self-test.ps1` runs ten checks against the local setup:
+`self-test.ps1` runs eleven checks against the local setup:
 
 - `SymlinkCapability` tests whether the session can create symlinks.
 - `ConfigLinks` verifies that every directory in `.config\` links from `$HOME/.config` to the repository target.
 - `XdgConfigHome` verifies that the user `XDG_CONFIG_HOME` environment variable is set and points to an existing directory.
 - `GitConfigInclude` verifies that `%USERPROFILE%\.gitconfig` includes `~/.config/git/config`.
+- `GitIdentityConfigured` warns when `$HOME/.config/git/config.local` is missing or still contains a placeholder email.
 - `ProgramDataBatConfig` warns when `%USERPROFILE%\.config\bat\config` exists and `C:\ProgramData\bat\config` is not a symlink.
 - `WindowsTerminalTheme` warns when Windows Terminal `settings.json` is missing a scheme or theme from `packages\windows-terminal-theme.json`.
 - `WingetAvailable` warns when `winget` is not on `PATH`.

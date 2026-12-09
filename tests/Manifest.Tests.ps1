@@ -132,6 +132,28 @@ Describe 'Package and theme manifests' {
         }
     }
 
+    Context '.config\git' {
+        It 'tracked .config\git\config contains no hardcoded email addresses and .config\git\config-work is not tracked' {
+            $gitConfigPath = Join-Path -Path $script:repoRoot -ChildPath '.config\git\config'
+            Test-Path -LiteralPath $gitConfigPath -PathType Leaf | Should -BeTrue
+
+            $gitConfigContent = [System.IO.File]::ReadAllText($gitConfigPath, [System.Text.Encoding]::UTF8)
+            $gitConfigContent | Should -Not -Match '@'
+            $gitConfigContent | Should -Match '(?m)^\s*path\s*=\s*~/.config/git/config\.local\s*$'
+            $gitConfigContent | Should -Match '(?m)^\s*path\s*=\s*~/.config/git/config-work\.local\s*$'
+
+            $trackedWork = @(git -C $script:repoRoot ls-files -- '.config/git/config-work')
+            $LASTEXITCODE | Should -Be 0
+            $trackedWork.Count | Should -Be 0
+
+            $workPath = Join-Path -Path $script:repoRoot -ChildPath '.config\git\config-work'
+            Test-Path -LiteralPath $workPath | Should -BeFalse
+
+            Test-Path -LiteralPath (Join-Path -Path $script:repoRoot -ChildPath '.config\git\config.local.example') -PathType Leaf | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path -Path $script:repoRoot -ChildPath '.config\git\config-work.local.example') -PathType Leaf | Should -BeTrue
+        }
+    }
+
     Context 'Tracked line endings' {
         It 'uses LF (no CRLF) across all tracked .ps1, .lua, .json, .toml, .yml, and .md files' {
             $tracked = @(git -C $script:repoRoot ls-files -- '*.ps1' '*.lua' '*.json' '*.toml' '*.yml' '*.md')

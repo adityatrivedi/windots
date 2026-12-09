@@ -13,6 +13,10 @@ param (
     [switch]$Quiet,
     [switch]$ElevateLink,
     [switch]$Verify,
+    [string]$GitName,
+    [string]$GitEmail,
+    [string]$WorkGitEmail,
+    [switch]$NonInteractive,
     [switch]$Help
 )
 
@@ -65,15 +69,29 @@ function Show-BootstrapHelp {
 Usage: bootstrap.ps1 [options]
 
 Options:
-    -ElevateLink       If non-admin symlink creation fails, elevate ONLY the link step (principle of least privilege).
-    -Verify            Run self-test after setup (invokes self-test.ps1).
-    -Quiet             Suppress informational [INFO] messages (warnings/errors still shown).
-    -Help / -?         Show this help and exit.
+    -ElevateLink           If non-admin symlink creation fails, elevate ONLY the link step (principle of least privilege).
+    -Verify                Run self-test after setup (invokes self-test.ps1).
+    -GitName <name>        Set personal Git user.name in ~/.config/git/config.local.
+    -GitEmail <email>      Set personal Git user.email in ~/.config/git/config.local.
+    -WorkGitEmail <email>  Set work Git user.email in ~/.config/git/config-work.local.
+    -NonInteractive        Skip interactive prompts (for example, Git identity setup).
+    -Quiet                 Suppress informational [INFO] messages (warnings/errors still shown).
+    -Help / -?             Show this help and exit.
+
+Environment Variables (for irm | iex or CI):
+    WINDOTS_GIT_NAME        Personal Git user.name (overridden by -GitName).
+    WINDOTS_GIT_EMAIL       Personal Git user.email (overridden by -GitEmail).
+    WINDOTS_WORK_GIT_EMAIL  Work Git user.email (overridden by -WorkGitEmail).
+    WINDOTS_WORK_GIT_NAME   Work Git user.name (defaults to personal name).
 
 Standard PowerShell common parameters (e.g. -Verbose, -WhatIf where supported) are also available.
 
 Examples:
     # One-liner (downloads & sets up automatically):
+    irm https://raw.githubusercontent.com/adityatrivedi/windots/main/bin/bootstrap.ps1 | iex
+
+    # One-liner with Git identity via environment variables:
+    $env:WINDOTS_GIT_NAME='Your Name'; $env:WINDOTS_GIT_EMAIL='you@example.com'
     irm https://raw.githubusercontent.com/adityatrivedi/windots/main/bin/bootstrap.ps1 | iex
 
     # Already cloned, minimized noise:
@@ -84,7 +102,7 @@ Behavior Summary:
     2. Sets XDG_CONFIG_HOME (user scope) if not already set.
     3. Installs winget (App Installer) automatically if not found on the system.
     4. Detects repo location from script root (falls back to current directory).
-    5. Installs packages, modules, font, links configs, installs profile stubs.
+    5. Installs packages, modules, font, links configs, configures local Git identity, installs profile stubs.
     6. Optional self-test (package drift, font, profile, symlink check).
     7. Provides audit/revert scripts for later maintenance.
 '@ | Write-Host
@@ -355,6 +373,7 @@ try {
         }
         else { throw }
     }
+    & "$PSScriptRoot\git-identity.ps1" -GitName $GitName -GitEmail $GitEmail -WorkGitEmail $WorkGitEmail -NonInteractive:$NonInteractive -Quiet:$Quiet
     & "$PSScriptRoot/profile-setup.ps1" -Quiet:$Quiet
     & "$PSScriptRoot/wt-theme.ps1" -Import -Quiet:$Quiet
     Ensure-BatSystemBatConfigSymlink

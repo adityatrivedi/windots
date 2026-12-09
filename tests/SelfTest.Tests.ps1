@@ -27,6 +27,8 @@ BeforeAll {
         param(
             [switch]$SkipConfigLinks,
             [switch]$SkipGitConfig,
+            [switch]$SkipGitIdentity,
+            [switch]$PlaceholderGitIdentity,
             [switch]$SkipProfileStub,
             [switch]$IncompleteTheme
         )
@@ -36,6 +38,7 @@ BeforeAll {
         $homeCfg = Join-Path -Path $homeDir -ChildPath '.config'
         $docsDir = Join-Path -Path $root -ChildPath 'docs'
         $settingsPath = Join-Path -Path $root -ChildPath 'settings.json'
+        $gitLocalPath = Join-Path -Path $root -ChildPath 'git-config.local'
 
         New-Item -ItemType Directory -Path $homeCfg -Force | Out-Null
         New-Item -ItemType Directory -Path $docsDir -Force | Out-Null
@@ -53,6 +56,15 @@ BeforeAll {
             [System.IO.File]::WriteAllText(
                 $gitconfig,
                 "[include]`n    path = ~/.config/git/config`n",
+                (New-Object System.Text.UTF8Encoding($false))
+            )
+        }
+
+        if (-not $SkipGitIdentity) {
+            $emailValue = if ($PlaceholderGitIdentity) { 'you@example.com' } else { 'tester@example.net' }
+            [System.IO.File]::WriteAllText(
+                $gitLocalPath,
+                "[user]`n    name = Test User`n    email = $emailValue`n",
                 (New-Object System.Text.UTF8Encoding($false))
             )
         }
@@ -90,6 +102,7 @@ BeforeAll {
             HomeConfig   = $homeCfg
             DocsPath     = $docsDir
             SettingsPath = $settingsPath
+            GitLocalPath = $gitLocalPath
         }
     }
 
@@ -106,6 +119,7 @@ BeforeAll {
             '-TargetHomePath', "`"$($EnvInfo.HomePath)`"",
             '-TargetDocumentsPath', "`"$($EnvInfo.DocsPath)`"",
             '-SettingsPath', "`"$($EnvInfo.SettingsPath)`"",
+            '-GitLocalConfigPath', "`"$($EnvInfo.GitLocalPath)`"",
             '-SkipPackages', '-SkipModules'
         )
         $psi.Arguments = ($argsList -join ' ')
@@ -142,6 +156,7 @@ Describe 'bin\self-test.ps1' {
         $res.ExitCode | Should -Be 0
         $res.Combined | Should -Match 'ConfigLinks: PASS'
         $res.Combined | Should -Match 'GitConfigInclude: PASS'
+        $res.Combined | Should -Match 'GitIdentityConfigured: PASS'
         $res.Combined | Should -Match 'ProfileStub: PASS'
         $res.Combined | Should -Match 'WindowsTerminalTheme: PASS'
         $res.Combined | Should -Match 'All self-tests passed'
@@ -249,5 +264,24 @@ Describe 'bin\self-test.ps1' {
         $res.ExitCode | Should -Be 0
         $res.Combined | Should -Match 'WindowsTerminalTheme: WARN'
         $res.Combined | Should -Match 'Self-test passed with warnings'
+    }
+
+    It 'warns on GitIdentityConfigured when config.local is missing or uses a placeholder email without failing exit code' {
+        if (-not $script:canCreateSymlink) {
+            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
+            return
+        }
+
+        $envMissing = Initialize-IsolatedSelfTestEnv -SkipGitIdentity
+        $resMissing = Invoke-SelfTest -EnvInfo $envMissing
+        $resMissing.ExitCode | Should -Be 0
+        $resMissing.Combined | Should -Match 'GitIdentityConfigured: WARN'
+        $resMissing.Combined | Should -Match 'Self-test passed with warnings'
+
+        $envPlaceholder = Initialize-IsolatedSelfTestEnv -PlaceholderGitIdentity
+        $resPlaceholder = Invoke-SelfTest -EnvInfo $envPlaceholder
+        $resPlaceholder.ExitCode | Should -Be 0
+        $resPlaceholder.Combined | Should -Match 'GitIdentityConfigured: WARN'
+        $resPlaceholder.Combined | Should -Match 'Self-test passed with warnings'
     }
 }

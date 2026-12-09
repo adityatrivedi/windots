@@ -1,11 +1,9 @@
-[user]
-    # Default user info (personal)
-    name = Aditya Trivedi
-    email = me@aditya.io
+[include]
+    path = ~/.config/git/config.local
 [includeIf "gitdir/i:q:/"]
-    path = ~/.config/git/config-work
+    path = ~/.config/git/config-work.local
 [includeIf "gitdir/i:~/src/"]
-    path = ~/.config/git/config-work
+    path = ~/.config/git/config-work.local
 
 [core]
     safecrlf = warn

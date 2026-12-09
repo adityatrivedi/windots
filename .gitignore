@@ -44,6 +44,8 @@ PowerShell_transcript*/
 # Local override files (user-specific secrets / overrides)
 .gitconfig.local
 *.local.*
+.config/git/*.local
+!.config/git/*.local.example
 
 # Patch / diff scratch
 *.patch
