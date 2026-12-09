@@ -17,7 +17,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_common.ps1"
-if ($Quiet) { $Global:DOTFILES_QUIET = $true }
+Initialize-DotfilesLogging -Quiet:$Quiet
 
 function Set-Tls12IfNeeded {
     param()

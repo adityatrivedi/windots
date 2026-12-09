@@ -16,10 +16,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_common.ps1"
-if ($Quiet) { $Global:DOTFILES_QUIET = $true }
+Initialize-DotfilesLogging -Quiet:$Quiet
 
-$fail = @()
-$warn = @()
+$script:fail = New-Object 'System.Collections.Generic.List[string]'
+$script:warn = New-Object 'System.Collections.Generic.List[string]'
 
 ############################################################
 # Functions
@@ -33,10 +33,10 @@ function Test-Step {
     try { & $Block | Out-Null; Write-Ok "${Name}: PASS" }
     catch {
         if ($WarnOnFail) {
-            $warn += "${Name}: $($_.Exception.Message)"; Write-Warn "${Name}: WARN - $($_.Exception.Message)"
+            $script:warn.Add("${Name}: $($_.Exception.Message)"); Write-Warn "${Name}: WARN - $($_.Exception.Message)"
         }
         else {
-            $fail += "${Name}: $($_.Exception.Message)"; Write-Err "${Name}: FAIL - $($_.Exception.Message)"
+            $script:fail.Add("${Name}: $($_.Exception.Message)"); Write-Err "${Name}: FAIL - $($_.Exception.Message)"
         }
     }
 }
@@ -57,10 +57,10 @@ Test-Step 'SymlinkCapability' {
         $missing = @()
         if (Test-Path $repoConfig) {
             if (Test-Path $homeConfig) {
-            Get-ChildItem -Path $repoConfig -Directory | ForEach-Object {
-                $dst = Join-Path $homeConfig $_.Name
-                if (-not (Test-Path $dst)) { $missing += $_.Name }
-            }
+                Get-ChildItem -Path $repoConfig -Directory | ForEach-Object {
+                    $dst = Join-Path $homeConfig $_.Name
+                    if (-not (Test-Path $dst)) { $missing += $_.Name }
+                }
             }
         }
         if ($missing.Count -gt 0) { throw 'Administrator privilege required for this operation.' }
@@ -74,16 +74,14 @@ Test-Step 'WingetAvailable' {
 
 # 3 Packages installed (includes font)
 Test-Step 'PackagesInstalled' {
-    $lists = @{ winget = (winget list --accept-source-agreements 2>$null | Out-String) }
-    $pkgFile = Join-Path (Split-Path $PSScriptRoot -Parent) 'packages/windows-winget.json'
-    $pkgs = Get-Content -Raw -Path $pkgFile | ConvertFrom-Json
+    $pkgFile = Join-Path -Path (Split-Path $PSScriptRoot -Parent) -ChildPath 'packages\windows-winget.json'
+    $pkgs = @(Get-WingetManifest -Path $pkgFile)
+    $snapshots = Get-WingetSnapshots -Sources @($pkgs | ForEach-Object { $_.Source })
     foreach ($pkg in $pkgs) {
-        $id = if ($pkg -is [string]) { $pkg } else { $pkg.id }
-        $src = if ($pkg -is [string] -or -not $pkg.PSObject.Properties['source']) { 'winget' } else { $pkg.source }
-        if (-not $lists.ContainsKey($src)) {
-            $lists[$src] = winget list --source $src --accept-source-agreements 2>$null | Out-String
+        $snap = if ($snapshots.ContainsKey($pkg.Source)) { $snapshots[$pkg.Source] } else { '' }
+        if (-not (Test-WingetPackageInSnapshot -Id $pkg.Id -Snapshot $snap)) {
+            throw "Missing package: $($pkg.Id)"
         }
-        if ($lists[$src] -notmatch [regex]::Escape($id)) { throw "Missing package: $id" }
     }
 }
 
@@ -100,22 +98,23 @@ Test-Step 'ModulesInstalled' {
 
 # 5 Profile stub
 Test-Step 'ProfileStub' {
-    $p1 = Join-Path $HOME 'Documents/PowerShell/Microsoft.PowerShell_profile.ps1'
-    $p2 = Join-Path $HOME 'Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1'
-    if (-not (Test-Path $p1) -and -not (Test-Path $p2)) { throw 'No profile stubs found' }
+    $docsPath = Get-DocumentsPath
+    $p1 = Join-Path -Path $docsPath -ChildPath 'PowerShell\Microsoft.PowerShell_profile.ps1'
+    $p2 = Join-Path -Path $docsPath -ChildPath 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'
+    if (-not (Test-Path -LiteralPath $p1) -and -not (Test-Path -LiteralPath $p2)) { throw 'No profile stubs found' }
 }
 
 ############################################################
 # Summary / Exit
 ############################################################
-if ($fail.Count -gt 0) {
-    Write-Err "Self-test failed: $($fail.Count) issue(s)."; $fail | ForEach-Object { Write-Err $_ }
-    if ($warn.Count -gt 0) { Write-Warn "Warnings: $($warn.Count)"; $warn | ForEach-Object { Write-Warn $_ } }
+if ($script:fail.Count -gt 0) {
+    Write-Err "Self-test failed: $($script:fail.Count) issue(s)."; $script:fail | ForEach-Object { Write-Err $_ }
+    if ($script:warn.Count -gt 0) { Write-Warn "Warnings: $($script:warn.Count)"; $script:warn | ForEach-Object { Write-Warn $_ } }
     exit 1
 }
 else {
-    if ($warn.Count -gt 0) {
-        Write-Ok 'Self-test passed with warnings.'; $warn | ForEach-Object { Write-Warn $_ }
+    if ($script:warn.Count -gt 0) {
+        Write-Ok 'Self-test passed with warnings.'; $script:warn | ForEach-Object { Write-Warn $_ }
     }
     else { Write-Ok 'All self-tests passed.' }
 }

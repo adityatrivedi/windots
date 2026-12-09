@@ -36,19 +36,8 @@ BeforeAll {
 
 Describe 'bin\link.ps1' {
     BeforeEach {
-        $script:hadQuietVar = Test-Path -Path 'Variable:\Global:DOTFILES_QUIET'
-        $script:savedQuietVal = if ($script:hadQuietVar) { $Global:DOTFILES_QUIET } else { $null }
         $script:targetHome = Join-Path -Path $TestDrive -ChildPath ("home_" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:targetHome -Force | Out-Null
-    }
-
-    AfterEach {
-        if ($script:hadQuietVar) {
-            $Global:DOTFILES_QUIET = $script:savedQuietVal
-        }
-        else {
-            Remove-Variable -Name 'DOTFILES_QUIET' -Scope Global -ErrorAction SilentlyContinue
-        }
     }
 
     It 'creates symlinks for every directory in repo .config' {
@@ -212,5 +201,30 @@ Describe 'bin\link.ps1' {
         Test-Path -LiteralPath $realTargetDir | Should -BeTrue
         Test-Path -LiteralPath $sentinel | Should -BeTrue
         (Get-Content -LiteralPath $sentinel -Raw).Trim() | Should -Be 'must-remain-intact'
+    }
+
+    It 'bin\revert.ps1 -RemoveLinks -TargetHomePath removes windots .gitconfig include while preserving other lines' {
+        $gitconfig = Join-Path -Path $script:targetHome -ChildPath '.gitconfig'
+        $initial = @"
+[user]
+    name = Test User
+    email = test@example.com
+
+[include]
+    path = ~/.gitconfig.local
+
+[include]
+    path = ~/.config/git/config
+"@
+        Set-Content -LiteralPath $gitconfig -Value $initial -Encoding UTF8
+
+        & $script:revertScript -RemoveLinks -TargetHomePath $script:targetHome -Quiet
+
+        Test-Path -LiteralPath $gitconfig | Should -BeTrue
+        $after = Get-Content -LiteralPath $gitconfig -Raw
+        $after | Should -Match 'name = Test User'
+        $after | Should -Match 'email = test@example.com'
+        $after | Should -Match 'path = ~/.gitconfig.local'
+        $after | Should -Not -Match '~/.config/git/config'
     }
 }

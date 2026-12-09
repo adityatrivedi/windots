@@ -18,7 +18,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_common.ps1"
-if ($Quiet) { $Global:DOTFILES_QUIET = $true }
+Initialize-DotfilesLogging -Quiet:$Quiet
 
 $repoConfig = Join-Path (Split-Path $PSScriptRoot -Parent) '.config'
 $baseHome = if ($TargetHomePath) { $TargetHomePath } else { $HOME }

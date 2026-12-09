@@ -26,7 +26,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_common.ps1"
-if ($Quiet) { $Global:DOTFILES_QUIET = $true }
+Initialize-DotfilesLogging -Quiet:$Quiet
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $repoConfig = Join-Path $repoRoot '.config'
@@ -36,45 +36,179 @@ $homeConfig = Join-Path $baseHome '.config'
 ############################################################
 # Functions
 ############################################################
-function Remove-ConfigLinks {
-    [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='Low')]
-    param()
-    if (-not (Test-Path -LiteralPath $repoConfig)) { return }
-    if (-not (Test-Path -LiteralPath $homeConfig)) { return }
-    Get-ChildItem -Path $repoConfig -Directory | ForEach-Object {
-        $name = $_.Name
-        $dst = Join-Path $homeConfig $name
-        $item = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
-        if ($null -ne $item) {
-            try {
-                if ($item.LinkType -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-                    if ($PSCmdlet.ShouldProcess($dst, 'Remove link/junction')) {
-                        Remove-ReparsePoint -Path $dst -Item $item
-                        Write-Ok "Removed link: $dst."
-                    }
+function Remove-GitConfigInclude {
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
+    param(
+        [Parameter(Mandatory)][string]$HomePath
+    )
+    $gitconfig = Join-Path -Path $HomePath -ChildPath '.gitconfig'
+    if (-not (Test-Path -LiteralPath $gitconfig)) { return }
+    try {
+        $raw = Get-Content -Raw -LiteralPath $gitconfig -ErrorAction Stop
+    }
+    catch {
+        Write-Warn "Unable to read ${gitconfig}: $($_.Exception.Message)"
+        return
+    }
+    if ([string]::IsNullOrEmpty($raw) -or ($raw -notmatch '(?im)^\s*path\s*=\s*~/.config/git/config\s*$')) {
+        return
+    }
+
+    $lines = @($raw -split "`r?`n")
+    # Drop trailing empty element created by final newline before rejoining
+    if ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -eq '') {
+        $lines = if ($lines.Count -gt 1) { $lines[0..($lines.Count - 2)] } else { @() }
+    }
+
+    $out = New-Object 'System.Collections.Generic.List[string]'
+    $modified = $false
+    $i = 0
+    while ($i -lt $lines.Count) {
+        $line = $lines[$i]
+        if ($line -match '^\s*\[include\]\s*$') {
+            $header = $line
+            $sectionBody = New-Object 'System.Collections.Generic.List[string]'
+            $i++
+            while ($i -lt $lines.Count -and $lines[$i] -notmatch '^\s*\[') {
+                if ($lines[$i] -match '^\s*path\s*=\s*~/.config/git/config\s*$') {
+                    $modified = $true
                 }
-                else { Write-Warn "Skipping non-link at $dst." }
+                else {
+                    $sectionBody.Add($lines[$i])
+                }
+                $i++
             }
-            catch { Write-Warn "Failed to inspect or remove ${dst}: $($_.Exception.Message)" }
+            $hasRemainingEntries = $false
+            foreach ($b in $sectionBody) {
+                if (-not [string]::IsNullOrWhiteSpace($b) -and $b -notmatch '^\s*[#;]') {
+                    $hasRemainingEntries = $true
+                    break
+                }
+            }
+            if ($hasRemainingEntries) {
+                $out.Add($header)
+                foreach ($b in $sectionBody) { $out.Add($b) }
+            }
+            else {
+                # Trim a single blank separator line preceding the removed [include] block
+                while ($out.Count -gt 0 -and [string]::IsNullOrWhiteSpace($out[$out.Count - 1])) {
+                    $out.RemoveAt($out.Count - 1)
+                }
+            }
+        }
+        else {
+            $out.Add($line)
+            $i++
+        }
+    }
+
+    if (-not $modified) { return }
+
+    while ($out.Count -gt 0 -and [string]::IsNullOrWhiteSpace($out[$out.Count - 1])) {
+        $out.RemoveAt($out.Count - 1)
+    }
+
+    if ($PSCmdlet.ShouldProcess($gitconfig, 'Remove windots include from .gitconfig')) {
+        if ($out.Count -eq 0) {
+            Remove-Item -LiteralPath $gitconfig -Force -Confirm:$false
+            Write-Ok "Removed empty $gitconfig after clearing windots include."
+        }
+        else {
+            $newContent = ($out -join "`n") + "`n"
+            Write-Utf8NoBomFile -Path $gitconfig -Content $newContent
+            Write-Ok "Removed windots include from $gitconfig."
         }
     }
 }
 
+function Remove-ProgramDataBatLink {
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
+    param(
+        [Parameter(Mandatory)][string]$HomePath
+    )
+    $programDataBat = Join-Path -Path ([Environment]::GetFolderPath('CommonApplicationData')) -ChildPath 'bat\config'
+    $batItem = Get-Item -LiteralPath $programDataBat -Force -ErrorAction SilentlyContinue
+    if ($null -eq $batItem) { return }
+    if (-not ($batItem.LinkType -or ($batItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint))) {
+        return
+    }
+    $expectedTarget = [System.IO.Path]::GetFullPath((Join-Path -Path $HomePath -ChildPath '.config\bat\config')).TrimEnd('\')
+    $matchesUserBat = $false
+    foreach ($t in @($batItem.Target)) {
+        if (-not [string]::IsNullOrWhiteSpace($t)) {
+            $normTarget = try { [System.IO.Path]::GetFullPath($t).TrimEnd('\') } catch { $t.TrimEnd('\') }
+            if ($normTarget -ieq $expectedTarget) {
+                $matchesUserBat = $true
+                break
+            }
+        }
+    }
+    if (-not $matchesUserBat) { return }
+
+    if ($PSCmdlet.ShouldProcess($programDataBat, 'Remove ProgramData bat config link')) {
+        try {
+            Remove-ReparsePoint -Path $programDataBat -Item $batItem
+            Write-Ok "Removed ProgramData bat config link: $programDataBat."
+        }
+        catch {
+            Write-Warn "Failed to remove ProgramData bat config link ${programDataBat}: $($_.Exception.Message)"
+        }
+    }
+}
+
+function Remove-ConfigLinks {
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
+    param()
+    if ((Test-Path -LiteralPath $repoConfig) -and (Test-Path -LiteralPath $homeConfig)) {
+        Get-ChildItem -Path $repoConfig -Directory | ForEach-Object {
+            $name = $_.Name
+            $dst = Join-Path $homeConfig $name
+            $item = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+            if ($null -ne $item) {
+                try {
+                    if ($item.LinkType -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                        if ($PSCmdlet.ShouldProcess($dst, 'Remove link/junction')) {
+                            Remove-ReparsePoint -Path $dst -Item $item
+                            Write-Ok "Removed link: $dst."
+                        }
+                    }
+                    else { Write-Warn "Skipping non-link at $dst." }
+                }
+                catch { Write-Warn "Failed to inspect or remove ${dst}: $($_.Exception.Message)" }
+            }
+        }
+    }
+
+    Remove-GitConfigInclude -HomePath $baseHome
+
+    # Skip machine-wide ProgramData cleanup when -TargetHomePath is explicitly provided (keeps tests isolated)
+    if (-not $TargetHomePath) {
+        Remove-ProgramDataBatLink -HomePath $baseHome
+    }
+}
+
 function Uninstall-Packages {
-    [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='Medium')]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     param()
     $pkgListPath = Join-Path $repoRoot 'packages\windows-winget.json'
-    if (-not (Test-Path $pkgListPath)) { Write-Warn 'Package list not found; skipping package uninstall.'; return }
-    $pkgs = Get-Content -Raw -Path $pkgListPath | ConvertFrom-Json
+    if (-not (Test-Path -LiteralPath $pkgListPath)) { Write-Warn 'Package list not found; skipping package uninstall.'; return }
+    $pkgs = @(Get-WingetManifest -Path $pkgListPath)
+    $snapshots = Get-WingetSnapshots -Sources @($pkgs | ForEach-Object { $_.Source })
     foreach ($pkg in $pkgs) {
-        # Support both string format (legacy) and object format with id/scope
-        $id = if ($pkg -is [string]) { $pkg } else { $pkg.id }
+        $id = $pkg.Id
+        $source = $pkg.Source
+        $snap = if ($snapshots.ContainsKey($source)) { $snapshots[$source] } else { '' }
 
-        Write-Info "Attempting to uninstall $id via Winget."
-        $null = winget list -e --id $id 2>$null
-        if ($LASTEXITCODE -ne 0) { Write-Ok "Not installed or not detectable: $id."; continue }
+        Write-Info "Attempting to uninstall $id via Winget (source: $source)."
+        if (-not (Test-WingetPackageInSnapshot -Id $id -Snapshot $snap)) {
+            Write-Ok "Not installed or not detectable: $id."; continue
+        }
         if ($PSCmdlet.ShouldProcess($id, 'Uninstall package via Winget')) {
-            $output = winget uninstall -e --id $id --silent 2>&1
+            $uninstallArgs = @('uninstall', '-e', '--id', $id, '--silent', '--accept-source-agreements')
+            if ($source -ne 'winget') {
+                $uninstallArgs += @('--source', $source)
+            }
+            $output = & winget @uninstallArgs 2>&1
             if ($LASTEXITCODE -eq 0) { Write-Ok "Uninstalled: $id." }
             else { Write-Warn "Unable to uninstall ${id}: $output" }
         }
@@ -83,11 +217,12 @@ function Uninstall-Packages {
 }
 
 function Remove-ProfileStubs {
-    [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='Low')]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
     param()
+    $docsDir = if ($TargetHomePath) { Join-Path -Path $baseHome -ChildPath 'Documents' } else { Get-DocumentsPath }
     $paths = @(
-        (Join-Path $baseHome 'Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1'),
-        (Join-Path $baseHome 'Documents\PowerShell\Microsoft.PowerShell_profile.ps1')
+        (Join-Path -Path $docsDir -ChildPath 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'),
+        (Join-Path -Path $docsDir -ChildPath 'PowerShell\Microsoft.PowerShell_profile.ps1')
     )
     foreach ($p in $paths) {
         if (Test-Path -LiteralPath $p) {
@@ -152,9 +287,15 @@ function Revert-WTTheme {
     $themeFile = Join-Path $repoRoot 'packages\windows-terminal-theme.json'
     if (-not (Test-Path $themeFile)) { Write-Info 'No saved theme file; skipping theme revert.'; return }
 
-    $candidates = Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal*\LocalState\settings.json" -ErrorAction SilentlyContinue
-    if (-not $candidates) { Write-Info 'Windows Terminal not installed; skipping theme revert.'; return }
-    $wtSettingsPath = ($candidates | Select-Object -First 1).FullName
+    $stableSettings = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
+    $wtSettingsPath = if (Test-Path -LiteralPath $stableSettings) {
+        $stableSettings
+    }
+    else {
+        $candidates = Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal*\LocalState\settings.json" -ErrorAction SilentlyContinue
+        if (-not $candidates) { $null } else { ($candidates | Select-Object -First 1).FullName }
+    }
+    if (-not $wtSettingsPath) { Write-Info 'Windows Terminal not installed; skipping theme revert.'; return }
 
     $theme    = Get-Content -Raw -LiteralPath $themeFile | ConvertFrom-Json
     $settings = Get-Content -Raw -LiteralPath $wtSettingsPath | ConvertFrom-Json
@@ -183,7 +324,8 @@ function Revert-WTTheme {
     }
 
     if ($PSCmdlet.ShouldProcess($wtSettingsPath, 'Revert imported Windows Terminal theme')) {
-        $settings | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $wtSettingsPath -Encoding UTF8
+        $json = (($settings | ConvertTo-Json -Depth 20) -replace "`r`n", "`n").TrimEnd("`n") + "`n"
+        Write-Utf8NoBomFile -Path $wtSettingsPath -Content $json
         Write-Ok 'Reverted Windows Terminal theme.'
     }
 }

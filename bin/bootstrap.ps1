@@ -57,7 +57,8 @@ if (-not $PSScriptRoot) {
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_common.ps1"
-if ($Quiet) { $Global:DOTFILES_QUIET = $true }
+$bootstrapLogFile = Get-DotfilesLogPath -Prefix 'bootstrap'
+Initialize-DotfilesLogging -Quiet:$Quiet -LogFile $bootstrapLogFile
 
 function Show-BootstrapHelp {
     @'
@@ -125,10 +126,14 @@ function Ensure-DeveloperModeIfNeeded {
         if (Test-Path $key) { $enabled = (Get-ItemProperty -Path $key -Name $name -ErrorAction SilentlyContinue).$name }
         if ($enabled -ne 1) {
             Write-Info 'Attempting to enable Windows Developer Mode for symlink privilege.'
-            $devModeScript = "New-Item -Path '$key' -Force | Out-Null; Set-ItemProperty -Path '$key' -Name '$name' -Type DWord -Value 1"
-            $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $devModeScript) -Verb RunAs -PassThru
-            $proc.WaitForExit()
-            if ($proc.ExitCode -eq 0) { Write-Ok 'Developer Mode registry flag set.' }
+            $exitCode = Invoke-ElevatedPowerShell -ScriptBlock {
+                param([string]$Key, [string]$Name)
+                if (-not (Test-Path -LiteralPath $Key)) {
+                    New-Item -Path $Key -Force | Out-Null
+                }
+                Set-ItemProperty -Path $Key -Name $Name -Type DWord -Value 1
+            } -Arguments @{ Key = $key; Name = $name } -LogFile $bootstrapLogFile
+            if ($exitCode -eq 0) { Write-Ok 'Developer Mode registry flag set.' }
             else { Write-Warn 'Developer Mode enable attempt did not complete successfully.' }
         }
         else { Write-Ok 'Developer Mode registry flag already set.' }
@@ -155,6 +160,15 @@ function Set-XdgConfig {
     if (-not (Test-Path $cfg)) { New-Item -ItemType Directory -Path $cfg | Out-Null }
 }
 
+function Assert-ValidAuthenticodeSignature {
+    param([Parameter(Mandatory)][string]$FilePath)
+    $sig = Get-AuthenticodeSignature -LiteralPath $FilePath
+    if ($null -eq $sig -or $sig.Status -ne 'Valid') {
+        $status = if ($null -ne $sig) { $sig.Status } else { 'Unknown' }
+        throw "Authenticode signature verification failed for '$FilePath' (status: $status)."
+    }
+}
+
 function Ensure-WingetAvailable {
     param()
     if (Get-Command winget -ErrorAction SilentlyContinue) { Write-Ok 'Winget is available.'; return }
@@ -167,6 +181,7 @@ function Ensure-WingetAvailable {
         $vcLibs = Join-Path $tmpDir 'Microsoft.VCLibs.x64.Desktop.appx'
         Write-Info 'Downloading Microsoft.VCLibs.140.00.UWPDesktop...'
         Invoke-WebRequest -Uri 'https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx' -OutFile $vcLibs -UseBasicParsing
+        Assert-ValidAuthenticodeSignature -FilePath $vcLibs
         Add-AppxPackage -Path $vcLibs -ErrorAction SilentlyContinue
 
         # 2. Microsoft.UI.Xaml dependency (extract x64 appx from NuGet package)
@@ -177,6 +192,7 @@ function Ensure-WingetAvailable {
         Expand-Archive -Path $uiXamlNupkg -DestinationPath $uiXamlDir -Force
         $uiXamlAppx = Join-Path $uiXamlDir 'tools\AppX\x64\Release\Microsoft.UI.Xaml.2.8.appx'
         if (Test-Path $uiXamlAppx) {
+            Assert-ValidAuthenticodeSignature -FilePath $uiXamlAppx
             Add-AppxPackage -Path $uiXamlAppx -ErrorAction SilentlyContinue
         }
         else { Write-Warn 'Microsoft.UI.Xaml appx not found at expected path; winget install may still succeed.' }
@@ -185,6 +201,7 @@ function Ensure-WingetAvailable {
         $appInstaller = Join-Path $tmpDir 'AppInstaller.msixbundle'
         Write-Info 'Downloading App Installer (winget)...'
         Invoke-WebRequest -Uri 'https://aka.ms/getwinget' -OutFile $appInstaller -UseBasicParsing
+        Assert-ValidAuthenticodeSignature -FilePath $appInstaller
         Add-AppxPackage -Path $appInstaller
 
         # Verify
@@ -203,7 +220,7 @@ function Ensure-WingetAvailable {
     }
 }
 
-function Invoke-PackageInstall { param(); & "$PSScriptRoot/install.ps1" }
+function Invoke-PackageInstall { param(); & "$PSScriptRoot/install.ps1" -Quiet:$Quiet }
 
 function Set-ConfigLinks { param(); & "$PSScriptRoot/link.ps1" -Force -Quiet:$Quiet }
 
@@ -250,11 +267,17 @@ function Ensure-BatSystemBatConfigSymlink {
         $m = $_.Exception.Message
         if ($ElevateLink -and ($m -match 'denied|privilege|Administrator')) {
             Write-Info 'Retrying ProgramData bat config link creation with elevation.'
-            $cmd = "if (Test-Path '$target') { Remove-Item -LiteralPath '$target' -Force }; if (-not (Test-Path '$(Split-Path -Parent $target)')) { New-Item -ItemType Directory -Path '$(Split-Path -Parent $target)' -Force | Out-Null }; New-Item -ItemType SymbolicLink -Path '$target' -Target '$source' -Force"
             try {
-                $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd) -Verb RunAs -PassThru
-                $proc.WaitForExit()
-                if (Test-Path $target) {
+                $null = Invoke-ElevatedPowerShell -ScriptBlock {
+                    param([string]$Target, [string]$Source)
+                    if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Force }
+                    $parentDir = Split-Path -Parent $Target
+                    if (-not (Test-Path -LiteralPath $parentDir)) {
+                        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+                    }
+                    New-Item -ItemType SymbolicLink -Path $Target -Target $Source -Force | Out-Null
+                } -Arguments @{ Target = $target; Source = $source } -LogFile $bootstrapLogFile
+                if (Test-Path -LiteralPath $target) {
                     $it = Get-Item -LiteralPath $target -Force
                     if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Ok 'ProgramData bat config link created (elevated).'; return }
                 }
@@ -288,7 +311,7 @@ try {
             $linkScript = Join-Path $PSScriptRoot 'link.ps1'
             $elevArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $linkScript, '-Force', '-TargetHomePath', $origHome)
             if ($Quiet) { $elevArgs += '-Quiet' }
-            if (-not $Global:DOTFILES_QUIET) { Write-Info ("Elevated link command args: " + ($elevArgs -join ' ')) }
+            Write-Info ("Elevated link command args: " + ($elevArgs -join ' '))
             try {
                 $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $elevArgs -Verb RunAs -PassThru
                 $proc.WaitForExit()

@@ -85,6 +85,18 @@ Describe 'Package and theme manifests' {
         }
     }
 
+    Context 'packages\*.json encoding' {
+        It 'stores all packages\*.json files as UTF-8 without BOM' {
+            $jsonFiles = @(Get-ChildItem -Path (Join-Path -Path $script:repoRoot -ChildPath 'packages') -Filter '*.json' -File -ErrorAction Stop)
+            $jsonFiles.Count | Should -BeGreaterThan 0
+            foreach ($file in $jsonFiles) {
+                $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+                $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+                $hasBom | Should -BeFalse -Because "$($file.Name) must be UTF-8 without BOM"
+            }
+        }
+    }
+
     Context '.config\lazygit\config.yml' {
         BeforeAll {
             $script:lazygitLines = @(Get-Content -LiteralPath $script:lazygitConfigPath -ErrorAction Stop)

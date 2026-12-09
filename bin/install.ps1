@@ -19,36 +19,29 @@ $PSDefaultParameterValues = @{}
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot\_common.ps1"
-if ($Quiet) { $Global:DOTFILES_QUIET = $true }
+Initialize-DotfilesLogging -Quiet:$Quiet
 
 ############################################################
 # Data / Manifest Load
 ############################################################
-$wingetPkgs = Get-Content -Raw -Path (Join-Path $PSScriptRoot '..\packages\windows-winget.json') | ConvertFrom-Json
-
-# Capture a snapshot of installed packages. We'll refresh this after each install to avoid stale checks.
-function Refresh-WingetListCache {
-    try {
-        $Global:__DOTFILES_WINGET_LIST_CACHE = winget list --accept-source-agreements 2>$null | Out-String
-    }
-    catch { $Global:__DOTFILES_WINGET_LIST_CACHE = '' }
-}
-Refresh-WingetListCache
+$wingetPkgs = @(Get-WingetManifest -Path (Join-Path -Path $PSScriptRoot -ChildPath '..\packages\windows-winget.json'))
+$wingetSnapshots = Get-WingetSnapshots -Sources @($wingetPkgs | ForEach-Object { $_.Source })
+$installedIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
 ############################################################
 # Functions
 ############################################################
-$Global:__DOTFILES_WINGET_SOURCES = $null
+$script:WingetSourcesCache = $null
 function Ensure-WingetSource {
     param(
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string]$Arg,
         [string]$Type = 'Microsoft.Rest'
     )
-    if ($null -eq $Global:__DOTFILES_WINGET_SOURCES) {
-        try { $Global:__DOTFILES_WINGET_SOURCES = winget source list 2>$null | Out-String } catch { $Global:__DOTFILES_WINGET_SOURCES = '' }
+    if ($null -eq $script:WingetSourcesCache) {
+        try { $script:WingetSourcesCache = winget source list 2>$null | Out-String } catch { $script:WingetSourcesCache = '' }
     }
-    if ($Global:__DOTFILES_WINGET_SOURCES -match "(?im)^\s*$([regex]::Escape($Name))\s+") {
+    if ($script:WingetSourcesCache -match "(?im)^\s*$([regex]::Escape($Name))\s+") {
         return
     }
     Write-Info "Adding Winget source '$Name' ($Arg)."
@@ -60,7 +53,7 @@ function Ensure-WingetSource {
         $proc.WaitForExit()
         if ($proc.ExitCode -ne 0) { throw "Failed to add Winget source '${Name}' (exit code $($proc.ExitCode)): $output" }
     }
-    try { $Global:__DOTFILES_WINGET_SOURCES = winget source list 2>$null | Out-String } catch { $Global:__DOTFILES_WINGET_SOURCES = '' }
+    try { $script:WingetSourcesCache = winget source list 2>$null | Out-String } catch { $script:WingetSourcesCache = '' }
 }
 
 function Test-Installed {
@@ -69,19 +62,29 @@ function Test-Installed {
         [string]$Source = 'winget',
         [switch]$Live
     )
-    if ($Live -or $Source -ne 'winget') {
-        # Explicit/custom sources are omitted from default 'winget list' output.
-        try {
-            $listArgs = @('list', '--id', $Id, '-e', '--accept-source-agreements')
-            if ($Source -ne 'winget') { $listArgs += @('--source', $Source) }
-            $out = & winget @listArgs 2>$null | Out-String
-            return ($out -match "(?im)\b$([regex]::Escape($Id))\b")
-        }
-        catch { return $false }
+    if (-not $Live -and $installedIds.Contains($Id)) {
+        return $true
     }
-    if (-not $Global:__DOTFILES_WINGET_LIST_CACHE) { return $false }
-    # Regex word boundary match of the ID to reduce false positives.
-    return ($Global:__DOTFILES_WINGET_LIST_CACHE -match "(?im)\b$([regex]::Escape($Id))\b")
+    if (-not $Live -and $wingetSnapshots.ContainsKey($Source) -and $wingetSnapshots[$Source]) {
+        if (Test-WingetPackageInSnapshot -Id $Id -Snapshot $wingetSnapshots[$Source]) {
+            $null = $installedIds.Add($Id)
+            return $true
+        }
+        if ($Source -eq 'winget') {
+            return $false
+        }
+    }
+    try {
+        $listArgs = @('list', '--id', $Id, '-e', '--accept-source-agreements')
+        if ($Source -ne 'winget') { $listArgs += @('--source', $Source) }
+        $out = & winget @listArgs 2>$null | Out-String
+        if (Test-WingetPackageInSnapshot -Id $Id -Snapshot $out) {
+            $null = $installedIds.Add($Id)
+            return $true
+        }
+        return $false
+    }
+    catch { return $false }
 }
 
 function Invoke-WingetInstall {
@@ -118,22 +121,12 @@ function Invoke-WingetInstall {
 # Winget-only install execution
 ############################################################
 foreach ($pkg in $wingetPkgs) {
-    if ($pkg -is [string]) {
-        $id = $pkg
-        $scope = 'user'
-        $source = 'winget'
-        $sourceArg = $null
-        $sourceType = 'Microsoft.Rest'
-        $installerType = ''
-    }
-    else {
-        $id = $pkg.id
-        $scope = if ($pkg.PSObject.Properties['scope']) { $pkg.scope } else { 'user' }
-        $source = if ($pkg.PSObject.Properties['source']) { $pkg.source } else { 'winget' }
-        $sourceArg = if ($pkg.PSObject.Properties['sourceArg']) { $pkg.sourceArg } else { $null }
-        $sourceType = if ($pkg.PSObject.Properties['sourceType']) { $pkg.sourceType } else { 'Microsoft.Rest' }
-        $installerType = if ($pkg.PSObject.Properties['installerType']) { $pkg.installerType } else { '' }
-    }
+    $id = $pkg.Id
+    $scope = $pkg.Scope
+    $source = $pkg.Source
+    $sourceArg = $pkg.SourceArg
+    $sourceType = $pkg.SourceType
+    $installerType = $pkg.InstallerType
 
     if ($source -ne 'winget' -and $sourceArg) {
         try {
@@ -155,8 +148,7 @@ foreach ($pkg in $wingetPkgs) {
         Write-Warn "Installation failed for ${id}: $($_.Exception.Message)"
         continue
     }
-    # Refresh cache and confirm using a precise live check to avoid false negatives from stale cache.
-    Refresh-WingetListCache
+    # Confirm using a precise live check and record in the verified HashSet.
     if (Test-Installed -Id $id -Source $source -Live) {
         Write-Ok "Installed: $id."; continue
     }

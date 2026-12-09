@@ -1,10 +1,13 @@
 local M = {}
 
 local ns = vim.api.nvim_create_namespace('markdown_mermaid')
+local CACHE_MAX = 100
 local cache = {}
+local cache_order = {}
 local inflight = {}
 local warned_missing = false
 
+local package_spec = 'beautiful-mermaid@1.1.3'
 local renderer_dir = vim.fs.joinpath(vim.fn.stdpath('data'), 'mermaid-renderer')
 local render_script = vim.fs.joinpath(renderer_dir, 'render.mjs')
 local pkg_dir = vim.fs.joinpath(renderer_dir, 'node_modules', 'beautiful-mermaid')
@@ -12,18 +15,32 @@ local pkg_dir = vim.fs.joinpath(renderer_dir, 'node_modules', 'beautiful-mermaid
 local render_script_src = [[
 import { renderMermaidASCII } from 'beautiful-mermaid';
 
-const chunks = [];
-for await (const chunk of process.stdin) chunks.push(chunk);
-const src = Buffer.concat(chunks).toString('utf8');
-
-const out = renderMermaidASCII(src, {
+const opts = {
   useAscii: false,
   paddingX: 2,
   paddingY: 1,
   boxBorderPadding: 0,
   colorMode: 'none',
-});
-process.stdout.write(out);
+};
+
+const chunks = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+const raw = Buffer.concat(chunks).toString('utf8');
+
+if (process.argv.includes('--batch')) {
+  const sources = JSON.parse(raw);
+  const results = sources.map((src) => {
+    try {
+      return { out: renderMermaidASCII(src, opts) };
+    } catch (err) {
+      return { err: err && err.message ? String(err.message) : String(err) };
+    }
+  });
+  process.stdout.write(JSON.stringify(results));
+} else {
+  const out = renderMermaidASCII(raw, opts);
+  process.stdout.write(out);
+}
 ]]
 
 local function is_installed()
@@ -31,13 +48,49 @@ local function is_installed()
 end
 
 local function ensure_render_script()
-  if vim.uv.fs_stat(render_script) then
+  local existing
+  local rfd = io.open(render_script, 'rb')
+  if rfd then
+    existing = rfd:read('*a')
+    rfd:close()
+  end
+  if existing == render_script_src then
     return
   end
   vim.fn.mkdir(renderer_dir, 'p')
   local fd = assert(io.open(render_script, 'wb'))
   fd:write(render_script_src)
   fd:close()
+end
+
+local function cache_put(source, entry)
+  if not entry or entry.err then
+    return
+  end
+  if cache[source] ~= nil then
+    cache[source] = entry
+    return
+  end
+  while #cache_order >= CACHE_MAX do
+    local oldest = table.remove(cache_order, 1)
+    if oldest ~= nil then
+      cache[oldest] = nil
+    end
+  end
+  cache[source] = entry
+  table.insert(cache_order, source)
+end
+
+local function format_output(out)
+  local out_lines = vim.split(out:gsub('\r\n', '\n'):gsub('\n+$', ''), '\n', { plain = true })
+  local max_w = 0
+  for _, l in ipairs(out_lines) do
+    local w = vim.fn.strdisplaywidth(l)
+    if w > max_w then
+      max_w = w
+    end
+  end
+  return { lines = out_lines, max_width = max_w }
 end
 
 function M.install(on_done)
@@ -48,11 +101,11 @@ function M.install(on_done)
 
   vim.fn.mkdir(renderer_dir, 'p')
   ensure_render_script()
-  vim.notify('Installing beautiful-mermaid in ' .. renderer_dir .. '...', vim.log.levels.INFO)
+  vim.notify('Installing ' .. package_spec .. ' in ' .. renderer_dir .. '...', vim.log.levels.INFO)
 
   local npm_cmd = vim.fn.has('win32') == 1 and 'npm.cmd' or 'npm'
   vim.system(
-    { npm_cmd, 'install', '--no-audit', '--no-fund', '--prefix', renderer_dir, 'beautiful-mermaid' },
+    { npm_cmd, 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', renderer_dir, package_spec },
     { text = true },
     vim.schedule_wrap(function(res)
       if res.code ~= 0 then
@@ -108,53 +161,118 @@ local function parse_blocks(buf)
   return blocks
 end
 
-local function render_source(source, cb)
-  if cache[source] then
-    cb(cache[source])
+local function render_sources(sources, cb)
+  if #sources == 0 then
+    cb({})
     return
   end
 
-  if inflight[source] then
-    table.insert(inflight[source], cb)
+  local results = {}
+  local pending = 0
+  local to_fetch = {}
+  local queued = {}
+
+  for _, src in ipairs(sources) do
+    if cache[src] == nil and inflight[src] == nil and not queued[src] then
+      queued[src] = true
+      table.insert(to_fetch, src)
+    end
+  end
+
+  if #to_fetch > 0 and vim.fn.executable('node') ~= 1 then
+    local missing_err = { err = 'node not found in PATH' }
+    for i, src in ipairs(sources) do
+      if cache[src] ~= nil then
+        results[i] = cache[src]
+      elseif inflight[src] ~= nil then
+        pending = pending + 1
+        table.insert(inflight[src], function(entry)
+          results[i] = entry
+          pending = pending - 1
+          if pending == 0 then
+            cb(results)
+          end
+        end)
+      else
+        results[i] = missing_err
+      end
+    end
+    if pending == 0 then
+      cb(results)
+    end
     return
   end
 
-  if vim.fn.executable('node') ~= 1 then
-    cb({ err = 'node not found in PATH' })
+  for _, src in ipairs(to_fetch) do
+    inflight[src] = {}
+  end
+
+  for i, src in ipairs(sources) do
+    if cache[src] ~= nil then
+      results[i] = cache[src]
+    else
+      pending = pending + 1
+      table.insert(inflight[src], function(entry)
+        results[i] = entry
+        pending = pending - 1
+        if pending == 0 then
+          cb(results)
+        end
+      end)
+    end
+  end
+
+  if pending == 0 then
+    cb(results)
+    return
+  end
+
+  if #to_fetch == 0 then
     return
   end
 
   ensure_render_script()
-  inflight[source] = { cb }
 
   vim.system(
-    { 'node', render_script },
-    { stdin = source, text = true },
+    { 'node', render_script, '--batch' },
+    { stdin = vim.json.encode(to_fetch), text = true },
     vim.schedule_wrap(function(res)
-      local entry
+      local decoded = nil
       if res.code == 0 and res.stdout and #res.stdout > 0 then
-        local out_lines = vim.split(res.stdout:gsub('\r\n', '\n'):gsub('\n+$', ''), '\n', { plain = true })
-        local max_w = 0
-        for _, l in ipairs(out_lines) do
-          local w = vim.fn.strdisplaywidth(l)
-          if w > max_w then
-            max_w = w
-          end
+        local ok, parsed = pcall(vim.json.decode, res.stdout)
+        if ok and type(parsed) == 'table' then
+          decoded = parsed
         end
-        entry = { lines = out_lines, max_width = max_w }
-      else
-        local msg = (res.stderr or 'render failed'):match('[^\r\n]+') or 'render failed'
-        entry = { err = msg }
       end
 
-      cache[source] = entry
-      local waiters = inflight[source] or {}
-      inflight[source] = nil
-      for _, fn in ipairs(waiters) do
-        fn(entry)
+      local fallback_err = (res.stderr or 'render failed'):match('[^\r\n]+') or 'render failed'
+
+      for idx, src in ipairs(to_fetch) do
+        local item = decoded and decoded[idx] or nil
+        local entry
+        if type(item) == 'table' and type(item.out) == 'string' and #item.out > 0 then
+          entry = format_output(item.out)
+          cache_put(src, entry)
+        elseif type(item) == 'table' and type(item.err) == 'string' and #item.err > 0 then
+          entry = { err = item.err:match('[^\r\n]+') or item.err }
+        else
+          entry = { err = fallback_err }
+        end
+
+        local waiters = inflight[src] or {}
+        inflight[src] = nil
+        for _, fn in ipairs(waiters) do
+          fn(entry)
+        end
       end
     end)
   )
+end
+
+local function render_source(source, cb)
+  render_sources({ source }, function(results)
+    cb(results[1])
+  end)
 end
 
 local function win_text_width(win)
@@ -191,10 +309,12 @@ function M.render_buffer(buf)
     return
   end
 
-  local pending = #blocks
-  local results = {}
+  local sources = {}
+  for i, block in ipairs(blocks) do
+    sources[i] = block.source
+  end
 
-  local function apply()
+  render_sources(sources, function(results)
     if not vim.api.nvim_buf_is_valid(buf) or vim.b[buf].mermaid_enabled == false then
       return
     end
@@ -242,17 +362,7 @@ function M.render_buffer(buf)
         })
       end
     end
-  end
-
-  for i, block in ipairs(blocks) do
-    render_source(block.source, function(entry)
-      results[i] = entry
-      pending = pending - 1
-      if pending == 0 then
-        apply()
-      end
-    end)
-  end
+  end)
 end
 
 function M.toggle(buf)

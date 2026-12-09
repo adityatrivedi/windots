@@ -22,7 +22,8 @@ Suppress informational messages.
 param(
     [switch]$Export,
     [switch]$Import,
-    [switch]$Quiet
+    [switch]$Quiet,
+    [string]$SettingsPath
 )
 ############################################################
 # Initialization
@@ -30,7 +31,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_common.ps1"
-if ($Quiet) { $Global:DOTFILES_QUIET = $true }
+Initialize-DotfilesLogging -Quiet:$Quiet
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $themeFile = Join-Path $repoRoot 'packages\windows-terminal-theme.json'
@@ -39,6 +40,12 @@ $themeFile = Join-Path $repoRoot 'packages\windows-terminal-theme.json'
 # Helpers
 ############################################################
 function Find-WTSettingsPath {
+    if ($SettingsPath) {
+        if (Test-Path -LiteralPath $SettingsPath) { return $SettingsPath }
+        return $null
+    }
+    $stablePath = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
+    if (Test-Path -LiteralPath $stablePath) { return $stablePath }
     $candidates = Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal*\LocalState\settings.json" -ErrorAction SilentlyContinue
     if (-not $candidates) { return $null }
     return ($candidates | Select-Object -First 1).FullName
@@ -54,7 +61,8 @@ function Write-JsonFile {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)]$Data
     )
-    $Data | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $Path -Encoding UTF8
+    $json = (($Data | ConvertTo-Json -Depth 20) -replace "`r`n", "`n").TrimEnd("`n") + "`n"
+    Write-Utf8NoBomFile -Path $Path -Content $json
 }
 
 ############################################################
@@ -99,7 +107,7 @@ function Invoke-ThemeExport {
 # Import
 ############################################################
 function Invoke-ThemeImport {
-    if (-not (Test-Path $themeFile)) { Write-Info 'No saved Windows Terminal theme file found; skipping.'; return }
+    if (-not (Test-Path -LiteralPath $themeFile)) { Write-Info 'No saved Windows Terminal theme file found; skipping.'; return }
 
     $wtSettings = Find-WTSettingsPath
     if (-not $wtSettings) { Write-Info 'Windows Terminal not installed; skipping theme import.'; return }
@@ -109,20 +117,36 @@ function Invoke-ThemeImport {
     $settings = Read-JsonFile -Path $wtSettings
 
     # Merge schemes (add/replace by name)
-    $existingSchemes = @{}
-    if ($settings.PSObject.Properties['schemes']) {
-        foreach ($s in $settings.schemes) { $existingSchemes[$s.name] = $s }
+    $existingSchemes = [ordered]@{}
+    if ($settings.PSObject.Properties['schemes'] -and $null -ne $settings.schemes) {
+        foreach ($s in @($settings.schemes)) { $existingSchemes[$s.name] = $s }
     }
-    foreach ($s in $theme.schemes) { $existingSchemes[$s.name] = $s }
-    $settings.schemes = @($existingSchemes.Values)
+    if ($theme.PSObject.Properties['schemes'] -and $null -ne $theme.schemes) {
+        foreach ($s in @($theme.schemes)) { $existingSchemes[$s.name] = $s }
+    }
+    $mergedSchemes = @($existingSchemes.Values)
+    if ($settings.PSObject.Properties['schemes']) {
+        $settings.schemes = $mergedSchemes
+    }
+    else {
+        $settings | Add-Member -NotePropertyName 'schemes' -NotePropertyValue $mergedSchemes
+    }
 
     # Merge themes (add/replace by name)
-    $existingThemes = @{}
-    if ($settings.PSObject.Properties['themes']) {
-        foreach ($t in $settings.themes) { $existingThemes[$t.name] = $t }
+    $existingThemes = [ordered]@{}
+    if ($settings.PSObject.Properties['themes'] -and $null -ne $settings.themes) {
+        foreach ($t in @($settings.themes)) { $existingThemes[$t.name] = $t }
     }
-    foreach ($t in $theme.themes) { $existingThemes[$t.name] = $t }
-    $settings.themes = @($existingThemes.Values)
+    if ($theme.PSObject.Properties['themes'] -and $null -ne $theme.themes) {
+        foreach ($t in @($theme.themes)) { $existingThemes[$t.name] = $t }
+    }
+    $mergedThemes = @($existingThemes.Values)
+    if ($settings.PSObject.Properties['themes']) {
+        $settings.themes = $mergedThemes
+    }
+    else {
+        $settings | Add-Member -NotePropertyName 'themes' -NotePropertyValue $mergedThemes
+    }
 
     # Set profile defaults
     if ($theme.PSObject.Properties['profileDefaults'] -and $theme.profileDefaults) {
@@ -150,6 +174,9 @@ function Invoke-ThemeImport {
             }
         }
     }
+
+    $backupPath = "${wtSettings}.bak"
+    Copy-Item -LiteralPath $wtSettings -Destination $backupPath -Force
 
     Write-JsonFile -Path $wtSettings -Data $settings
     Write-Ok 'Windows Terminal theme imported successfully.'

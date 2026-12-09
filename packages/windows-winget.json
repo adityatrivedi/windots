@@ -28,5 +28,6 @@
     "sourceType": "Microsoft.Rest",
     "installerType": "msi"
   },
-  { "id": "sxyazi.yazi" }
+  { "id": "sxyazi.yazi" },
+  { "id": "zig.zig" }
 ]
