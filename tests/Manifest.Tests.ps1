@@ -2,6 +2,7 @@ BeforeAll {
     $script:repoRoot = Split-Path -Path $PSScriptRoot -Parent
     $script:wingetManifestPath = Join-Path -Path $script:repoRoot -ChildPath 'packages\windows-winget.json'
     $script:wtThemeManifestPath = Join-Path -Path $script:repoRoot -ChildPath 'packages\windows-terminal-theme.json'
+    $script:lazygitConfigPath = Join-Path -Path $script:repoRoot -ChildPath '.config\lazygit\config.yml'
 }
 
 Describe 'Package and theme manifests' {
@@ -81,6 +82,41 @@ Describe 'Package and theme manifests' {
             foreach ($theme in @($script:wtTheme.themes)) {
                 [string]::IsNullOrWhiteSpace($theme.name) | Should -BeFalse
             }
+        }
+    }
+
+    Context '.config\lazygit\config.yml' {
+        BeforeAll {
+            $script:lazygitLines = @(Get-Content -LiteralPath $script:lazygitConfigPath -ErrorAction Stop)
+        }
+
+        It 'nests unstagedChangesColor, defaultFgColor, and searchingActiveBorderColor under gui.theme and omits lightTheme' {
+            Test-Path -LiteralPath $script:lazygitConfigPath | Should -BeTrue
+
+            $inGui = $false
+            $inTheme = $false
+            $themeKeys = New-Object 'System.Collections.Generic.List[string]'
+
+            foreach ($line in $script:lazygitLines) {
+                if ($line -match '^\s*#' -or [string]::IsNullOrWhiteSpace($line)) { continue }
+                if ($line -match '^([A-Za-z0-9_]+):') {
+                    $inGui = ($Matches[1] -eq 'gui')
+                    $inTheme = $false
+                    continue
+                }
+                if ($inGui -and $line -match '^  ([A-Za-z0-9_]+):') {
+                    $inTheme = ($Matches[1] -eq 'theme')
+                    continue
+                }
+                if ($inTheme -and $line -match '^    ([A-Za-z0-9_]+):') {
+                    $themeKeys.Add($Matches[1])
+                }
+            }
+
+            @($themeKeys) | Should -Contain 'unstagedChangesColor'
+            @($themeKeys) | Should -Contain 'defaultFgColor'
+            @($themeKeys) | Should -Contain 'searchingActiveBorderColor'
+            @($themeKeys) | Should -Not -Contain 'lightTheme'
         }
     }
 }

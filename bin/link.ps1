@@ -63,33 +63,27 @@ function New-Link {
         [Parameter(Mandatory)][string]$Src,
         [Parameter(Mandatory)][string]$Dst
     )
-    if (Test-Path $Dst) {
-        # If an existing link/junction points elsewhere, remove and recreate
-        try {
-            $item = Get-Item -Path $Dst -Force -ErrorAction Stop
-            if ($item.LinkType -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
-                if ($PSCmdlet.ShouldProcess($Dst, 'Replace existing symbolic link')) {
-                    Remove-Item -Path $Dst -Force -Recurse -Confirm:$false
+    $item = Get-Item -LiteralPath $Dst -Force -ErrorAction SilentlyContinue
+    if ($null -ne $item) {
+        # If an existing link/junction (including dangling links) exists, unlink safely and recreate
+        if ($item.LinkType -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            if ($PSCmdlet.ShouldProcess($Dst, 'Replace existing symbolic link')) {
+                Remove-ReparsePoint -Path $Dst -Item $item
+            }
+            else { return }
+        }
+        else {
+            if ($Force) {
+                if ($PSCmdlet.ShouldProcess($Dst, 'Remove existing non-link before linking')) {
+                    Remove-Item -LiteralPath $Dst -Recurse -Force -Confirm:$false
+                    Write-Warn "Replaced existing non-link at $Dst."
                 }
                 else { return }
             }
             else {
-                if ($Force) {
-                    if ($PSCmdlet.ShouldProcess($Dst, 'Remove existing non-link before linking')) {
-                        Remove-Item -Path $Dst -Recurse -Force -Confirm:$false
-                        Write-Warn "Replaced existing non-link at $Dst."
-                    }
-                    else { return }
-                }
-                else {
-                    Write-Warn "Destination exists and is not a link: $Dst (skipping)"
-                    return
-                }
+                Write-Warn "Destination exists and is not a link: $Dst (skipping)"
+                return
             }
-        }
-        catch {
-            Write-Warn "Unable to inspect existing destination ${Dst}: $($_.Exception.Message)"
-            return
         }
     }
     if ($PSCmdlet.ShouldProcess($Dst, "Create symbolic link to $Src")) {

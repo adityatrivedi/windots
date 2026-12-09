@@ -1,9 +1,9 @@
 <#
  Central PowerShell profile (dotfiles)
  - Dot-sourced by per-shell stubs in standard $PROFILE locations
- - Keep lightweight: perform cheap checks first, then conditional inits
+ - Keep lightweight: perform cheap checks first, then cached/conditional inits
  - Idempotent: safe to Reload
- - Non-essential tools (zoxide, CompletionPredictor) are deferred to OnIdle
+ - Non-essential tools (CompletionPredictor) are deferred to OnIdle
 #>
 
 ############################################################
@@ -27,38 +27,139 @@ function Import-SafeModule {
     param([Parameter(Mandatory)][string]$Name)
     if (-not (Get-Module -Name $Name)) { Import-Module $Name -ErrorAction SilentlyContinue }
 }
+function Resolve-CachedInit {
+    param(
+        [Parameter(Mandatory)][string]$ToolName,
+        [Parameter(Mandatory)][string]$CacheFileName,
+        [Parameter(Mandatory)][scriptblock]$Generator
+    )
+    $cmd = Get-Command -Name $ToolName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd) { $cmd = Get-Command -Name $ToolName -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    if (-not $cmd) { return $null }
+
+    $binPath = $cmd.Source
+    $ticks = 0L
+    if ($binPath -and (Test-Path -LiteralPath $binPath)) {
+        try { $ticks = (Get-Item -LiteralPath $binPath -ErrorAction Stop).LastWriteTimeUtc.Ticks }
+        catch { $ticks = 0L }
+    }
+    $header = "# source: $binPath|$ticks"
+
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $cacheDir = Join-Path $env:LOCALAPPDATA 'windots-cache'
+        $cachePath = Join-Path $cacheDir $CacheFileName
+        if (Test-Path -LiteralPath $cachePath) {
+            try {
+                $reader = New-Object System.IO.StreamReader($cachePath)
+                try { $firstLine = $reader.ReadLine() } finally { $reader.Dispose() }
+                if ($firstLine -eq $header) {
+                    return @{ Path = $cachePath; Script = $null }
+                }
+            }
+            catch {
+                Write-Verbose ("Init cache read failed for ${ToolName}: " + $_.Exception.Message)
+            }
+        }
+    }
+
+    $generated = (& $Generator | Out-String)
+    if ([string]::IsNullOrWhiteSpace($generated)) { return $null }
+
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $tmpPath = $null
+        try {
+            $cacheDir = Join-Path $env:LOCALAPPDATA 'windots-cache'
+            if (-not (Test-Path -LiteralPath $cacheDir)) {
+                New-Item -ItemType Directory -Path $cacheDir -Force -ErrorAction Stop | Out-Null
+            }
+            $cachePath = Join-Path $cacheDir $CacheFileName
+            $tmpPath = "$cachePath.$PID.$([Guid]::NewGuid().ToString('N')).tmp"
+            $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+            [System.IO.File]::WriteAllText($tmpPath, ($header + "`n" + $generated), $utf8Bom)
+            Move-Item -LiteralPath $tmpPath -Destination $cachePath -Force -ErrorAction Stop
+            return @{ Path = $cachePath; Script = $null }
+        }
+        catch {
+            if ($tmpPath -and (Test-Path -LiteralPath $tmpPath)) {
+                Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+            }
+            Write-Verbose ("Init cache write failed for ${ToolName}: " + $_.Exception.Message)
+        }
+    }
+
+    return @{ Path = $null; Script = $generated }
+}
 function Refresh-Profile {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $profilePath = Join-Path $env:XDG_CONFIG_HOME 'powershell/profile.ps1'
     if (-not (Test-Path $profilePath)) { Write-Warning "Profile not found: $profilePath"; return }
     . $profilePath
-    $sw.Stop(); Write-Information "[profile reloaded in $($sw.ElapsedMilliseconds) ms]"
+    $sw.Stop()
+    Write-Information "[profile reloaded in $($sw.ElapsedMilliseconds) ms]" -InformationAction Continue
 }
 
 ############################################################
-# 2. Prompt (synchronous — needed for first render)
+# 2. Prompt & Navigation (synchronous, cached)
 ############################################################
 if (Test-Cmd starship) {
     $env:STARSHIP_CONFIG = Join-Path $env:XDG_CONFIG_HOME 'starship/starship.toml'
-    try { Invoke-Expression (& starship init powershell) }
+    try {
+        $starshipInit = Resolve-CachedInit -ToolName 'starship' -CacheFileName 'starship-init.ps1' -Generator {
+            & starship init powershell --print-full-init
+        }
+        if ($starshipInit) {
+            if ($starshipInit.Path) { . $starshipInit.Path }
+            elseif ($starshipInit.Script) { Invoke-Expression $starshipInit.Script }
+        }
+    }
     catch { Write-Verbose ("Starship init failed: " + $_.Exception.Message) }
+}
+
+if (Test-Cmd zoxide) {
+    try {
+        $zoxideInit = Resolve-CachedInit -ToolName 'zoxide' -CacheFileName 'zoxide-init.ps1' -Generator {
+            & zoxide init powershell
+        }
+        if ($zoxideInit) {
+            $promptItem = Get-Item -Path 'Function:\prompt' -ErrorAction SilentlyContinue
+            if (-not $promptItem -or ($promptItem.Definition -notmatch '__zoxide_hook')) {
+                Remove-Variable -Name '__zoxide_hooked' -Scope Global -ErrorAction SilentlyContinue
+            }
+            if ($zoxideInit.Path) { . $zoxideInit.Path }
+            elseif ($zoxideInit.Script) { Invoke-Expression $zoxideInit.Script }
+        }
+    }
+    catch { Write-Verbose ("Zoxide init failed: " + $_.Exception.Message) }
 }
 
 ############################################################
 # 3. Line Editing / Prediction (synchronous — needed for input)
 ############################################################
 Import-SafeModule PSReadLine
-if (Get-Module PSReadLine) {
+$psrlModule = Get-Module PSReadLine
+if ($psrlModule) {
     $psrlOpts = @{
         EditMode                      = 'Windows'
-        PredictionSource              = 'History'
-        PredictionViewStyle           = 'ListView'
         HistorySearchCursorMovesToEnd = $true
     }
-    Set-PSReadLineOption @psrlOpts -ErrorAction SilentlyContinue
-    Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete -ErrorAction SilentlyContinue
-    Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward -ErrorAction SilentlyContinue
-    Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward -ErrorAction SilentlyContinue
+    if (
+        $psrlModule.Version -ge [version]'2.2.0' -and
+        -not [Console]::IsOutputRedirected -and
+        $Host.UI -and
+        $Host.UI.SupportsVirtualTerminal
+    ) {
+        $psrlOpts['PredictionSource']    = 'History'
+        $psrlOpts['PredictionViewStyle'] = 'ListView'
+    }
+    try { Set-PSReadLineOption @psrlOpts -ErrorAction SilentlyContinue }
+    catch { Write-Verbose ("PSReadLine option configuration failed: " + $_.Exception.Message) }
+
+    try { Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete -ErrorAction SilentlyContinue }
+    catch { Write-Verbose ("PSReadLine Tab handler failed: " + $_.Exception.Message) }
+    try { Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward -ErrorAction SilentlyContinue }
+    catch { Write-Verbose ("PSReadLine UpArrow handler failed: " + $_.Exception.Message) }
+    try { Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward -ErrorAction SilentlyContinue }
+    catch { Write-Verbose ("PSReadLine DownArrow handler failed: " + $_.Exception.Message) }
 }
 
 ############################################################
@@ -78,10 +179,17 @@ function Invoke-Yazi {
 # 5. Eza Configuration
 ############################################################
 function Get-ChildItemEza {
-    param(
-        [string]$Path = (Get-Location)
+    $defaultArgs = @(
+        '--all', '--git-repos-no-status', '--long', '--show-symlinks',
+        '--header', '--icons', '--hyperlink', '--color', 'always',
+        '--group-directories-first', '--time-style', 'relative'
     )
-    eza -all --git-repos-no-status -long --show-symlinks --header --icons --hyperlink --color always --group-directories-first --time-style relative $Path
+    if ($args.Count -gt 0) {
+        & eza @defaultArgs @args
+    }
+    else {
+        & eza @defaultArgs (Get-Location).Path
+    }
 }
 
 ############################################################
@@ -96,26 +204,37 @@ function mkcd {
     param([Parameter(Mandatory)][string]$Path)
     New-Item -ItemType Directory -Path $Path -Force | Set-Location
 }
-Set-Alias -Name cat -Value bat -Option AllScope
+if (Test-Cmd bat) {
+    $catAlias = Get-Alias -Name cat -ErrorAction SilentlyContinue
+    if ($catAlias -and ($catAlias.Options -band ([System.Management.Automation.ScopedItemOptions]::AllScope -bor [System.Management.Automation.ScopedItemOptions]::ReadOnly))) {
+        Remove-Item Alias:cat -Force -ErrorAction SilentlyContinue
+    }
+    Set-Alias -Name cat -Value bat
+}
 Set-Alias -Name g   -Value git
 Set-Alias -Name lg  -Value lazygit
-Set-Alias -Name ls  -Value Get-ChildItemEza -Option AllScope
+if (Test-Cmd eza) {
+    $lsAlias = Get-Alias -Name ls -ErrorAction SilentlyContinue
+    if ($lsAlias -and ($lsAlias.Options -band ([System.Management.Automation.ScopedItemOptions]::AllScope -bor [System.Management.Automation.ScopedItemOptions]::ReadOnly))) {
+        Remove-Item Alias:ls -Force -ErrorAction SilentlyContinue
+    }
+    Set-Alias -Name ls -Value Get-ChildItemEza
+}
 Set-Alias -Name v   -Value nvim
 Set-Alias -Name y   -Value Invoke-Yazi
 
 ############################################################
-# 6. Deferred Init (loads after first prompt via OnIdle)
+# 7. Deferred Init (loads after first prompt via OnIdle)
 ############################################################
 $null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -Action {
-    # Zoxide (directory jumper)
-    if (Get-Command zoxide -ErrorAction SilentlyContinue) {
-        try { Invoke-Expression (& { (zoxide init powershell | Out-String) }) }
-        catch {}
-    }
-
     # CompletionPredictor (enhances PSReadLine predictions)
-    Import-Module CompletionPredictor -ErrorAction SilentlyContinue
-    if (Get-Module CompletionPredictor) {
-        Set-PSReadLineOption -PredictionSource HistoryAndPlugin -ErrorAction SilentlyContinue
+    try {
+        Import-Module CompletionPredictor -ErrorAction SilentlyContinue
+        if ((Get-Module CompletionPredictor) -and -not [Console]::IsOutputRedirected -and $Host.UI -and $Host.UI.SupportsVirtualTerminal) {
+            Set-PSReadLineOption -PredictionSource HistoryAndPlugin -ErrorAction SilentlyContinue
+        }
+    }
+    catch {
+        Write-Verbose ("CompletionPredictor init failed: " + $_.Exception.Message)
     }
 }

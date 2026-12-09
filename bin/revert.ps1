@@ -16,7 +16,8 @@ param(
     [switch]$ResetEnv,
     [switch]$RevertTheme,
     [switch]$RemoveRepo,
-    [switch]$All
+    [switch]$All,
+    [string]$TargetHomePath
 )
 ############################################################
 # Initialization
@@ -29,7 +30,8 @@ if ($Quiet) { $Global:DOTFILES_QUIET = $true }
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $repoConfig = Join-Path $repoRoot '.config'
-$homeConfig = Join-Path $HOME '.config'
+$baseHome = if ($TargetHomePath) { $TargetHomePath } else { $HOME }
+$homeConfig = Join-Path $baseHome '.config'
 
 ############################################################
 # Functions
@@ -37,17 +39,17 @@ $homeConfig = Join-Path $HOME '.config'
 function Remove-ConfigLinks {
     [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='Low')]
     param()
-    if (-not (Test-Path $repoConfig)) { return }
-    if (-not (Test-Path $homeConfig)) { return }
+    if (-not (Test-Path -LiteralPath $repoConfig)) { return }
+    if (-not (Test-Path -LiteralPath $homeConfig)) { return }
     Get-ChildItem -Path $repoConfig -Directory | ForEach-Object {
         $name = $_.Name
         $dst = Join-Path $homeConfig $name
-        if (Test-Path $dst) {
+        $item = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item) {
             try {
-                $item = Get-Item -LiteralPath $dst -Force -ErrorAction Stop
-                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                if ($item.LinkType -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
                     if ($PSCmdlet.ShouldProcess($dst, 'Remove link/junction')) {
-                        Remove-Item -LiteralPath $dst -Force -Recurse -Confirm:$false
+                        Remove-ReparsePoint -Path $dst -Item $item
                         Write-Ok "Removed link: $dst."
                     }
                 }
@@ -84,11 +86,11 @@ function Remove-ProfileStubs {
     [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='Low')]
     param()
     $paths = @(
-        (Join-Path $HOME 'Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1'),
-        (Join-Path $HOME 'Documents\PowerShell\Microsoft.PowerShell_profile.ps1')
+        (Join-Path $baseHome 'Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1'),
+        (Join-Path $baseHome 'Documents\PowerShell\Microsoft.PowerShell_profile.ps1')
     )
     foreach ($p in $paths) {
-        if (Test-Path $p) {
+        if (Test-Path -LiteralPath $p) {
             $content = Get-Content -LiteralPath $p -Raw -ErrorAction SilentlyContinue
             if ($content -match 'Dotfiles profile stub') {
                 if ($PSCmdlet.ShouldProcess($p, 'Remove profile stub')) {

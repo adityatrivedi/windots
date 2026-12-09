@@ -4,7 +4,6 @@ gui:
   nerdFontsVersion: "3"
   showBottomLine: false
   theme:
-    lightTheme: false
     # Catppuccin Macchiato palette
     activeBorderColor: ["#8aadf4", "bold"]
     inactiveBorderColor: ["#494d64"]
@@ -13,9 +12,9 @@ gui:
     selectedRangeBgColor: ["#363a4f"]
     cherryPickedCommitBgColor: ["#494d64"]
     cherryPickedCommitFgColor: ["#8aadf4"]
-  unstagedChangesColor: ["#ed8796"]
-  defaultFgColor: ["#cad3f5"]
-  searchingActiveBorderColor: ["#eed49f", "bold"]
+    unstagedChangesColor: ["#ed8796"]
+    defaultFgColor: ["#cad3f5"]
+    searchingActiveBorderColor: ["#eed49f", "bold"]
   showFileTree: true
   showIcons: true
 os:

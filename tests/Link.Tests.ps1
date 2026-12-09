@@ -1,6 +1,7 @@
 BeforeAll {
     $script:repoRoot = Split-Path -Path $PSScriptRoot -Parent
     $script:linkScript = Join-Path -Path $script:repoRoot -ChildPath 'bin\link.ps1'
+    $script:revertScript = Join-Path -Path $script:repoRoot -ChildPath 'bin\revert.ps1'
     $script:repoConfig = Join-Path -Path $script:repoRoot -ChildPath '.config'
     $script:configDirs = @(Get-ChildItem -Path $script:repoConfig -Directory | Select-Object -ExpandProperty Name)
 
@@ -162,5 +163,54 @@ Describe 'bin\link.ps1' {
         ($item.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) | Should -BeFalse
         Test-Path -LiteralPath $sentinel | Should -BeTrue
         Test-Path -LiteralPath (Join-Path -Path $script:targetHome -ChildPath '.gitconfig') | Should -BeFalse
+    }
+
+    It 'replaces a dangling symbolic link cleanly' {
+        if (-not $script:canCreateSymlink) {
+            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
+            return
+        }
+
+        $targetDirName = $script:configDirs[0]
+        $homeConfig = Join-Path -Path $script:targetHome -ChildPath '.config'
+        New-Item -ItemType Directory -Path $homeConfig -Force | Out-Null
+
+        $ephemeralTarget = Join-Path -Path $TestDrive -ChildPath ("ephemeral_" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $ephemeralTarget -Force | Out-Null
+        $danglingLink = Join-Path -Path $homeConfig -ChildPath $targetDirName
+        New-Item -ItemType SymbolicLink -Path $danglingLink -Target $ephemeralTarget -ErrorAction Stop | Out-Null
+        Remove-Item -LiteralPath $ephemeralTarget -Force
+
+        & $script:linkScript -TargetHomePath $script:targetHome -Quiet
+
+        $item = Get-Item -LiteralPath $danglingLink -Force
+        ($item.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) | Should -BeTrue
+        @($item.Target) | Should -Contain (Join-Path -Path $script:repoConfig -ChildPath $targetDirName)
+    }
+
+    It 'bin\revert.ps1 -RemoveLinks -TargetHomePath removes only the symlink and preserves target contents' {
+        if (-not $script:canCreateSymlink) {
+            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
+            return
+        }
+
+        $targetDirName = $script:configDirs[0]
+        $homeConfig = Join-Path -Path $script:targetHome -ChildPath '.config'
+        New-Item -ItemType Directory -Path $homeConfig -Force | Out-Null
+
+        $realTargetDir = Join-Path -Path $TestDrive -ChildPath ("target_" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $realTargetDir -Force | Out-Null
+        $sentinel = Join-Path -Path $realTargetDir -ChildPath 'preserve-me.txt'
+        Set-Content -LiteralPath $sentinel -Value 'must-remain-intact' -Encoding UTF8
+
+        $linkPath = Join-Path -Path $homeConfig -ChildPath $targetDirName
+        New-Item -ItemType SymbolicLink -Path $linkPath -Target $realTargetDir -ErrorAction Stop | Out-Null
+
+        & $script:revertScript -RemoveLinks -TargetHomePath $script:targetHome -Quiet
+
+        (Get-Item -LiteralPath $linkPath -Force -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $realTargetDir | Should -BeTrue
+        Test-Path -LiteralPath $sentinel | Should -BeTrue
+        (Get-Content -LiteralPath $sentinel -Raw).Trim() | Should -Be 'must-remain-intact'
     }
 }

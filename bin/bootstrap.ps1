@@ -82,7 +82,7 @@ Behavior Summary:
     1. Ensures (or enables) Developer Mode for symlink privilege (may elevate only that registry write).
     2. Sets XDG_CONFIG_HOME (user scope) if not already set.
     3. Installs winget (App Installer) automatically if not found on the system.
-    4. Detects repo location ($HOME/.dotfiles or current directory).
+    4. Detects repo location from script root (falls back to current directory).
     5. Installs packages, modules, font, links configs, installs profile stubs.
     6. Optional self-test (package drift, font, profile, symlink check).
     7. Provides audit/revert scripts for later maintenance.
@@ -209,11 +209,12 @@ function Set-ConfigLinks { param(); & "$PSScriptRoot/link.ps1" -Force -Quiet:$Qu
 
 function Get-RepoLocal {
     param()
-    $dot = Join-Path $HOME '.dotfiles'
-    # Check if .dotfiles already exists and has content (e.g. from one-liner install)
-    if (Test-Path (Join-Path $dot '.config')) { return $dot }
+    $repoRoot = Split-Path -Path $PSScriptRoot -Parent
+    if (Test-Path -LiteralPath (Join-Path -Path $repoRoot -ChildPath '.config')) {
+        return $repoRoot
+    }
 
-    # Otherwise assume current directory is the repo (git clone workflow)
+    # Fallback if script is somehow invoked outside a repository layout
     Write-Info 'Assuming the current folder is the repository.'
     return (Get-Location).Path
 }
