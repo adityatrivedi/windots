@@ -1,0 +1,166 @@
+BeforeAll {
+    $script:repoRoot = Split-Path -Path $PSScriptRoot -Parent
+    $script:linkScript = Join-Path -Path $script:repoRoot -ChildPath 'bin\link.ps1'
+    $script:repoConfig = Join-Path -Path $script:repoRoot -ChildPath '.config'
+    $script:configDirs = @(Get-ChildItem -Path $script:repoConfig -Directory | Select-Object -ExpandProperty Name)
+
+    $probeSrc = Join-Path -Path $TestDrive -ChildPath 'symlink_probe_src'
+    $probeDst = Join-Path -Path $TestDrive -ChildPath 'symlink_probe_dst'
+    New-Item -ItemType Directory -Path $probeSrc -Force | Out-Null
+    $script:canCreateSymlink = $false
+    try {
+        New-Item -ItemType SymbolicLink -Path $probeDst -Target $probeSrc -ErrorAction Stop | Out-Null
+        $script:canCreateSymlink = $true
+    }
+    catch {
+        $script:canCreateSymlink = $false
+    }
+    finally {
+        Remove-Item -LiteralPath $probeDst -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $probeSrc -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    function Initialize-AllBlockingConfigDirs {
+        param([Parameter(Mandatory)][string]$HomeDir)
+        $cfgDir = Join-Path -Path $HomeDir -ChildPath '.config'
+        New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
+        foreach ($dirName in $script:configDirs) {
+            $subDir = Join-Path -Path $cfgDir -ChildPath $dirName
+            if (-not (Test-Path -LiteralPath $subDir)) {
+                New-Item -ItemType Directory -Path $subDir -Force | Out-Null
+            }
+        }
+    }
+}
+
+Describe 'bin\link.ps1' {
+    BeforeEach {
+        $script:hadQuietVar = Test-Path -Path 'Variable:\Global:DOTFILES_QUIET'
+        $script:savedQuietVal = if ($script:hadQuietVar) { $Global:DOTFILES_QUIET } else { $null }
+        $script:targetHome = Join-Path -Path $TestDrive -ChildPath ("home_" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:targetHome -Force | Out-Null
+    }
+
+    AfterEach {
+        if ($script:hadQuietVar) {
+            $Global:DOTFILES_QUIET = $script:savedQuietVal
+        }
+        else {
+            Remove-Variable -Name 'DOTFILES_QUIET' -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'creates symlinks for every directory in repo .config' {
+        if (-not $script:canCreateSymlink) {
+            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
+            return
+        }
+
+        & $script:linkScript -TargetHomePath $script:targetHome -Quiet
+
+        $homeConfig = Join-Path -Path $script:targetHome -ChildPath '.config'
+        foreach ($dirName in $script:configDirs) {
+            $dst = Join-Path -Path $homeConfig -ChildPath $dirName
+            $expectedTarget = Join-Path -Path $script:repoConfig -ChildPath $dirName
+            Test-Path -LiteralPath $dst | Should -BeTrue
+            $item = Get-Item -LiteralPath $dst -Force
+            ($item.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) | Should -BeTrue
+            @($item.Target) | Should -Contain $expectedTarget
+        }
+    }
+
+    It 'creates .gitconfig with XDG include and is idempotent on repeated runs' {
+        if (-not $script:canCreateSymlink) {
+            Initialize-AllBlockingConfigDirs -HomeDir $script:targetHome
+        }
+
+        $null = & $script:linkScript -TargetHomePath $script:targetHome -Quiet 3>&1
+        $gitconfig = Join-Path -Path $script:targetHome -ChildPath '.gitconfig'
+        Test-Path -LiteralPath $gitconfig | Should -BeTrue
+
+        $firstContent = Get-Content -LiteralPath $gitconfig -Raw
+        $firstContent | Should -Match '(?im)^\s*\[include\]\s*(?:\r?\n)+\s*path\s*=\s*~/.config/git/config\s*$'
+
+        $null = & $script:linkScript -TargetHomePath $script:targetHome -Quiet 3>&1
+        $secondContent = Get-Content -LiteralPath $gitconfig -Raw
+        $matches = [regex]::Matches($secondContent, '(?im)path\s*=\s*~/.config/git/config')
+        $matches.Count | Should -Be 1
+    }
+
+    It 'preserves existing .gitconfig content when appending the XDG include' {
+        if (-not $script:canCreateSymlink) {
+            Initialize-AllBlockingConfigDirs -HomeDir $script:targetHome
+        }
+
+        $gitconfig = Join-Path -Path $script:targetHome -ChildPath '.gitconfig'
+        Set-Content -LiteralPath $gitconfig -Value "[user]`n    name = Test User`n" -Encoding UTF8
+
+        $null = & $script:linkScript -TargetHomePath $script:targetHome -Quiet 3>&1
+        $content = Get-Content -LiteralPath $gitconfig -Raw
+        $content | Should -Match 'name = Test User'
+        $content | Should -Match '(?im)path\s*=\s*~/.config/git/config'
+    }
+
+    It 'skips an existing non-link directory when -Force is not specified' {
+        $targetDirName = $script:configDirs[0]
+        if (-not $script:canCreateSymlink) {
+            Initialize-AllBlockingConfigDirs -HomeDir $script:targetHome
+        }
+        else {
+            New-Item -ItemType Directory -Path (Join-Path -Path $script:targetHome -ChildPath ".config\$targetDirName") -Force | Out-Null
+        }
+
+        $existingDir = Join-Path -Path $script:targetHome -ChildPath ".config\$targetDirName"
+        $sentinel = Join-Path -Path $existingDir -ChildPath 'keep-me.txt'
+        Set-Content -LiteralPath $sentinel -Value 'original' -Encoding UTF8
+
+        $warnings = @(& $script:linkScript -TargetHomePath $script:targetHome -Quiet 3>&1)
+
+        ($warnings | ForEach-Object { $_.Message }) -join "`n" | Should -Match 'not a link'
+        $item = Get-Item -LiteralPath $existingDir -Force
+        ($item.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) | Should -BeFalse
+        Test-Path -LiteralPath $sentinel | Should -BeTrue
+    }
+
+    It 'replaces an existing non-link directory when -Force is specified' {
+        if (-not $script:canCreateSymlink) {
+            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
+            return
+        }
+
+        $targetDirName = $script:configDirs[0]
+        $existingDir = Join-Path -Path $script:targetHome -ChildPath ".config\$targetDirName"
+        New-Item -ItemType Directory -Path $existingDir -Force | Out-Null
+        $sentinel = Join-Path -Path $existingDir -ChildPath 'replace-me.txt'
+        Set-Content -LiteralPath $sentinel -Value 'old' -Encoding UTF8
+
+        $null = & $script:linkScript -TargetHomePath $script:targetHome -Force -Quiet 3>&1
+
+        $item = Get-Item -LiteralPath $existingDir -Force
+        ($item.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) | Should -BeTrue
+        @($item.Target) | Should -Contain (Join-Path -Path $script:repoConfig -ChildPath $targetDirName)
+        Test-Path -LiteralPath $sentinel | Should -BeFalse
+    }
+
+    It 'makes no filesystem changes when -WhatIf is passed on a clean home' {
+        & $script:linkScript -TargetHomePath $script:targetHome -WhatIf -Quiet
+
+        Test-Path -LiteralPath (Join-Path -Path $script:targetHome -ChildPath '.config') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path -Path $script:targetHome -ChildPath '.gitconfig') | Should -BeFalse
+    }
+
+    It 'leaves existing non-link directories untouched when -Force -WhatIf is passed' {
+        $targetDirName = $script:configDirs[0]
+        $existingDir = Join-Path -Path $script:targetHome -ChildPath ".config\$targetDirName"
+        New-Item -ItemType Directory -Path $existingDir -Force | Out-Null
+        $sentinel = Join-Path -Path $existingDir -ChildPath 'stay.txt'
+        Set-Content -LiteralPath $sentinel -Value 'intact' -Encoding UTF8
+
+        & $script:linkScript -TargetHomePath $script:targetHome -Force -WhatIf -Quiet
+
+        $item = Get-Item -LiteralPath $existingDir -Force
+        ($item.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) | Should -BeFalse
+        Test-Path -LiteralPath $sentinel | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path -Path $script:targetHome -ChildPath '.gitconfig') | Should -BeFalse
+    }
+}

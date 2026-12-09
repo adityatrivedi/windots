@@ -1,0 +1,86 @@
+BeforeAll {
+    $script:repoRoot = Split-Path -Path $PSScriptRoot -Parent
+    $script:wingetManifestPath = Join-Path -Path $script:repoRoot -ChildPath 'packages\windows-winget.json'
+    $script:wtThemeManifestPath = Join-Path -Path $script:repoRoot -ChildPath 'packages\windows-terminal-theme.json'
+}
+
+Describe 'Package and theme manifests' {
+    Context 'packages\windows-winget.json' {
+        BeforeAll {
+            $script:wingetRaw = Get-Content -LiteralPath $script:wingetManifestPath -Raw -ErrorAction Stop
+            $script:wingetEntries = @($script:wingetRaw | ConvertFrom-Json -ErrorAction Stop | ForEach-Object { $_ })
+        }
+
+        It 'exists and parses as a non-empty JSON array' {
+            Test-Path -LiteralPath $script:wingetManifestPath | Should -BeTrue
+            $script:wingetEntries.Count | Should -BeGreaterThan 1
+            $script:wingetEntries[0] | Should -Not -BeOfType [object[]]
+        }
+
+        It 'gives every entry a non-empty trimmed id' {
+            foreach ($entry in $script:wingetEntries) {
+                $id = if ($entry -is [string]) { $entry } else { $entry.id }
+                $id | Should -BeOfType [string]
+                [string]::IsNullOrWhiteSpace($id) | Should -BeFalse
+                $id.Trim() | Should -Be $id
+            }
+        }
+
+        It 'contains no duplicate package ids' {
+            $ids = foreach ($entry in $script:wingetEntries) {
+                if ($entry -is [string]) { $entry } else { $entry.id }
+            }
+            $uniqueIds = @($ids | Select-Object -Unique)
+            $uniqueIds.Count | Should -Be @($ids).Count
+        }
+
+        It 'uses valid scope values (user or machine) whenever scope is specified' {
+            $allowedScopes = @('user', 'machine')
+            foreach ($entry in $script:wingetEntries) {
+                if ($entry -isnot [string] -and $null -ne $entry.PSObject.Properties['scope']) {
+                    $entry.scope | Should -BeIn $allowedScopes
+                }
+            }
+        }
+
+        It 'specifies a non-empty sourceArg whenever a custom source is configured' {
+            foreach ($entry in $script:wingetEntries) {
+                if ($entry -isnot [string] -and $null -ne $entry.PSObject.Properties['source']) {
+                    if ($entry.source -and $entry.source -ne 'winget') {
+                        $null -ne $entry.PSObject.Properties['sourceArg'] | Should -BeTrue
+                        [string]::IsNullOrWhiteSpace($entry.sourceArg) | Should -BeFalse
+                    }
+                }
+            }
+        }
+    }
+
+    Context 'packages\windows-terminal-theme.json' {
+        BeforeAll {
+            $script:wtRaw = Get-Content -LiteralPath $script:wtThemeManifestPath -Raw -ErrorAction Stop
+            $script:wtTheme = $script:wtRaw | ConvertFrom-Json -ErrorAction Stop
+        }
+
+        It 'exists and parses as valid JSON' {
+            Test-Path -LiteralPath $script:wtThemeManifestPath | Should -BeTrue
+            $script:wtTheme | Should -Not -BeNullOrEmpty
+        }
+
+        It 'defines schemes, themes, and profileDefaults sections' {
+            $null -ne $script:wtTheme.PSObject.Properties['schemes'] | Should -BeTrue
+            $null -ne $script:wtTheme.PSObject.Properties['themes'] | Should -BeTrue
+            $null -ne $script:wtTheme.PSObject.Properties['profileDefaults'] | Should -BeTrue
+            @($script:wtTheme.schemes).Count | Should -BeGreaterThan 0
+            @($script:wtTheme.themes).Count | Should -BeGreaterThan 0
+        }
+
+        It 'assigns a non-empty name to every scheme and theme' {
+            foreach ($scheme in @($script:wtTheme.schemes)) {
+                [string]::IsNullOrWhiteSpace($scheme.name) | Should -BeFalse
+            }
+            foreach ($theme in @($script:wtTheme.themes)) {
+                [string]::IsNullOrWhiteSpace($theme.name) | Should -BeFalse
+            }
+        }
+    }
+}
