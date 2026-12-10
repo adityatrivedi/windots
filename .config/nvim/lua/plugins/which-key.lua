@@ -21,8 +21,11 @@ return {
     },
     spec = {
       { '<leader>f', group = 'Find' },
-      { '<leader>s', group = 'Splits / Windows' },
+      { '<leader>g', group = 'Git' },
+      { '<leader>l', group = 'LSP' },
       { '<leader>m', group = 'Markdown' },
+      { '<leader>s', group = 'Splits / Windows' },
+      { '<leader>y', group = 'Yank / Copy Ref' },
     },
   },
   keys = {

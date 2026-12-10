@@ -1,6 +1,6 @@
 -- bootstrap lazy.nvim
 local lazypath = vim.fn.stdpath('data') .. '/lazy/lazy.nvim'
-if not vim.loop.fs_stat(lazypath) then
+if not vim.uv.fs_stat(lazypath) then
   vim.fn.system({
     'git', 'clone', '--filter=blob:none',
     'https://github.com/folke/lazy.nvim.git',
@@ -18,11 +18,26 @@ require('config.options')
 require('config.autocmds')
 
 -- plugins (auto-imported from lua/plugins/)
-require('lazy').setup('plugins')
+require('lazy').setup('plugins', {
+  performance = {
+    rtp = {
+      disabled_plugins = {
+        'gzip',
+        'tarPlugin',
+        'zipPlugin',
+        'tutor',
+      },
+    },
+  },
+  change_detection = {
+    notify = false,
+  },
+})
 
--- keymaps: VS Code vs standalone
+-- keymaps & LSP: VS Code vs standalone
 if vim.g.vscode then
   require('config.vscode')
 else
   require('config.keymaps')
+  require('config.lsp')
 end

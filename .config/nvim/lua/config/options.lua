@@ -34,6 +34,8 @@ o.inccommand = 'split'
 
 -- File handling
 o.autoread = true
+o.fileformats = 'unix,dos'
+o.foldlevelstart = 99
 o.undofile = true
 o.swapfile = false
 o.backup = false
@@ -53,3 +55,26 @@ o.splitbelow = true
 o.mouse = 'a'
 o.clipboard = 'unnamedplus'
 o.completeopt = { 'menu', 'menuone', 'noselect' }
+
+-- Copy-only OSC 52 clipboard over SSH (avoids paste hangs in Windows Terminal)
+if vim.env.SSH_TTY or vim.env.SSH_CONNECTION then
+  local osc52 = require('vim.ui.clipboard.osc52')
+  local cache = {}
+  local function copy(reg)
+    local fn = osc52.copy(reg)
+    return function(lines, regtype)
+      cache[reg] = { lines, regtype }
+      fn(lines, regtype)
+    end
+  end
+  local function paste(reg)
+    return function()
+      return cache[reg] or { {}, 'v' }
+    end
+  end
+  vim.g.clipboard = {
+    name = 'osc52-copy',
+    copy = { ['+'] = copy('+'), ['*'] = copy('*') },
+    paste = { ['+'] = paste('+'), ['*'] = paste('*') },
+  }
+end

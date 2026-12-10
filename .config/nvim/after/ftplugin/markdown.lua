@@ -32,17 +32,6 @@ local function map(mode, lhs, rhs, opts)
   vim.keymap.set(mode, lhs, rhs, opts)
 end
 
--- Wrapped display-line movement matching j/k/l/; layout in keymaps.lua (k=down, l=up)
-if not vim.g.vscode then
-  map({ 'n', 'x' }, 'k', function()
-    return vim.v.count == 0 and 'gj' or 'j'
-  end, { expr = true, desc = 'Down (display line)' })
-
-  map({ 'n', 'x' }, 'l', function()
-    return vim.v.count == 0 and 'gk' or 'k'
-  end, { expr = true, desc = 'Up (display line)' })
-end
-
 -- Telescope fuzzy heading outline (ATX headings, skipping fenced code blocks)
 local function markdown_outline()
   local ok_pickers, pickers = pcall(require, 'telescope.pickers')
