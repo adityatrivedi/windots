@@ -4,7 +4,7 @@ Audits installed winget packages versus manifest.
 
 .DESCRIPTION
 Normalizes manifest entries, captures a single winget list snapshot, and reports status
-per package (Installed, Missing, Drift). Can emit JSON for automation.
+per package (Installed, External, Missing, Drift). Can emit JSON for automation.
 #>
 [CmdletBinding()]
 param(
@@ -51,7 +51,21 @@ foreach ($pkg in $entries) {
     $note = ''
     $ok = $true
     if (-not $installedVer) {
-        $ok = $false; $note = 'Not installed'
+        if (Test-ExternalCommandAvailable -Command $pkg.Command) {
+            $installedVer = 'PATH'
+            if ($pkg.Pinned -and $pkg.ExpectedVersion) {
+                $ok = $false
+                $status = 'Drift'
+                $note = "Available on PATH ($($pkg.Command)); cannot verify pinned version $($pkg.ExpectedVersion)"
+            }
+            else {
+                $status = 'External'
+                $note = "Available on PATH ($($pkg.Command)); not managed by winget"
+            }
+        }
+        else {
+            $ok = $false; $note = 'Not installed'
+        }
     }
     elseif ($pkg.Pinned -and $pkg.ExpectedVersion) {
         if ($installedVer -ne $pkg.ExpectedVersion) { $ok = $false; $status = 'Drift'; $note = "Expected $($pkg.ExpectedVersion)" }

@@ -144,6 +144,9 @@ if (-not $SkipPackages) {
         foreach ($pkg in $pkgs) {
             $snap = if ($snapshots.ContainsKey($pkg.Source)) { $snapshots[$pkg.Source] } else { '' }
             if (-not (Test-WingetPackageInSnapshot -Id $pkg.Id -Snapshot $snap)) {
+                if (Test-ExternalCommandAvailable -Command $pkg.Command) {
+                    continue
+                }
                 throw "Missing package: $($pkg.Id)"
             }
         }

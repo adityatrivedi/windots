@@ -67,7 +67,8 @@ Describe 'bin\_common.ps1 winget and file helpers' {
     "sourceType": "Microsoft.PreIndexed.Package",
     "installerType": "msi",
     "version": "1.2.3",
-    "pinned": true
+    "pinned": true,
+    "command": "  customcmd  "
   }
 ]
 '@
@@ -84,11 +85,13 @@ Describe 'bin\_common.ps1 winget and file helpers' {
             $entries[0].InstallerType | Should -Be ''
             $entries[0].ExpectedVersion | Should -BeNullOrEmpty
             $entries[0].Pinned | Should -BeFalse
+            $entries[0].Command | Should -BeNullOrEmpty
 
             $entries[1].Id | Should -Be 'Default.Pkg'
             $entries[1].Scope | Should -Be 'user'
             $entries[1].Source | Should -Be 'winget'
             $entries[1].Pinned | Should -BeFalse
+            $entries[1].Command | Should -BeNullOrEmpty
 
             $entries[2].Id | Should -Be 'Custom.Pkg'
             $entries[2].Scope | Should -Be 'machine'
@@ -98,6 +101,17 @@ Describe 'bin\_common.ps1 winget and file helpers' {
             $entries[2].InstallerType | Should -Be 'msi'
             $entries[2].ExpectedVersion | Should -Be '1.2.3'
             $entries[2].Pinned | Should -BeTrue
+            $entries[2].Command | Should -Be 'customcmd'
+        }
+    }
+
+    Context 'Test-ExternalCommandAvailable' {
+        It 'returns true for an available command and false for empty or nonexistent commands' {
+            Test-ExternalCommandAvailable -Command 'cmd' | Should -BeTrue
+            Test-ExternalCommandAvailable -Command $null | Should -BeFalse
+            Test-ExternalCommandAvailable -Command '' | Should -BeFalse
+            Test-ExternalCommandAvailable -Command '   ' | Should -BeFalse
+            Test-ExternalCommandAvailable -Command 'windots_nonexistent_cmd_9c8b7a' | Should -BeFalse
         }
     }
 
@@ -207,5 +221,123 @@ Mystery Tool        Vendor.Mystery              Unknown                   winget
 
             @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -like '*.tmp' }).Count | Should -Be 0
         }
+    }
+}
+
+Describe 'External command fallback in audit.ps1 and install.ps1' {
+    BeforeAll {
+        $script:auditScript = Join-Path -Path $script:repoRoot -ChildPath 'bin\audit.ps1'
+        $script:installScript = Join-Path -Path $script:repoRoot -ChildPath 'bin\install.ps1'
+        $script:shellExe = (Get-Process -Id $PID).Path
+        $script:stubBinDir = Join-Path -Path $TestDrive -ChildPath ('stub_bin_' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:stubBinDir -Force | Out-Null
+
+        $script:installLogFile = Join-Path -Path $script:stubBinDir -ChildPath 'winget-calls.log'
+        $wingetStub = @"
+@echo off
+if /I "%~1"=="list" (
+    echo Name                Id                          Version        Available  Source
+    echo --------------------------------------------------------------------------------
+    echo Managed Tool        Fake.Managed                1.0.0                     winget
+    exit /b 0
+)
+echo %*>>"$($script:installLogFile)"
+exit /b 1
+"@
+        [System.IO.File]::WriteAllText(
+            (Join-Path -Path $script:stubBinDir -ChildPath 'winget.cmd'),
+            $wingetStub,
+            (New-Object System.Text.UTF8Encoding($false))
+        )
+
+        function Invoke-ScriptWithStubPath {
+            param(
+                [Parameter(Mandatory)][string]$ScriptPath,
+                [string[]]$Arguments = @()
+            )
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $script:shellExe
+            $argParts = @('-NoLogo', '-NoProfile', '-File', "`"$ScriptPath`"") + $Arguments
+            $psi.Arguments = ($argParts -join ' ')
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true
+            $psi.EnvironmentVariables['PATH'] = "$($script:stubBinDir);$($env:PATH)"
+
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $errTask = $proc.StandardError.ReadToEndAsync()
+            $stdOut = $proc.StandardOutput.ReadToEnd()
+            $stdErr = $errTask.GetAwaiter().GetResult()
+            $proc.WaitForExit()
+
+            return [PSCustomObject]@{
+                ExitCode = $proc.ExitCode
+                StdOut   = $stdOut
+                StdErr   = $stdErr
+            }
+        }
+    }
+
+    It 'audit.ps1 marks unpinned PATH-available packages as External (OK) and pinned ones as Drift' {
+        $okManifest = Join-Path -Path $TestDrive -ChildPath 'audit-external-ok.json'
+        $okJson = @'
+[
+  { "id": "Fake.Managed" },
+  { "id": "Fake.ExternalTool", "command": "cmd" }
+]
+'@
+        [System.IO.File]::WriteAllText($okManifest, $okJson, (New-Object System.Text.UTF8Encoding($false)))
+
+        $resOk = Invoke-ScriptWithStubPath -ScriptPath $script:auditScript -Arguments @('-ManifestPath', "`"$okManifest`"", '-Json', '-Quiet')
+        $resOk.ExitCode | Should -Be 0
+        $rowsOk = @($resOk.StdOut | ConvertFrom-Json -ErrorAction Stop | ForEach-Object { $_ })
+        $extRow = $rowsOk | Where-Object { $_.Id -eq 'Fake.ExternalTool' }
+        $extRow.Version | Should -Be 'PATH'
+        $extRow.Status | Should -Be 'External'
+        $extRow.Note | Should -Be 'Available on PATH (cmd); not managed by winget'
+        $extRow.OK | Should -BeTrue
+
+        $driftManifest = Join-Path -Path $TestDrive -ChildPath 'audit-external-drift.json'
+        $driftJson = @'
+[
+  { "id": "Fake.PinnedExternal", "command": "cmd", "version": "2.0.0", "pinned": true },
+  { "id": "Fake.TrulyMissing", "command": "windots_nonexistent_cmd_9c8b7a" }
+]
+'@
+        [System.IO.File]::WriteAllText($driftManifest, $driftJson, (New-Object System.Text.UTF8Encoding($false)))
+
+        $resDrift = Invoke-ScriptWithStubPath -ScriptPath $script:auditScript -Arguments @('-ManifestPath', "`"$driftManifest`"", '-Json', '-Quiet')
+        $resDrift.ExitCode | Should -Be 1
+        $rowsDrift = @($resDrift.StdOut | ConvertFrom-Json -ErrorAction Stop | ForEach-Object { $_ })
+
+        $pinnedRow = $rowsDrift | Where-Object { $_.Id -eq 'Fake.PinnedExternal' }
+        $pinnedRow.Status | Should -Be 'Drift'
+        $pinnedRow.Note | Should -Be 'Available on PATH (cmd); cannot verify pinned version 2.0.0'
+        $pinnedRow.OK | Should -BeFalse
+
+        $missingRow = $rowsDrift | Where-Object { $_.Id -eq 'Fake.TrulyMissing' }
+        $missingRow.Status | Should -Be 'Missing'
+        $missingRow.OK | Should -BeFalse
+    }
+
+    It 'install.ps1 skips winget install when the manifest command is available on PATH' {
+        if (Test-Path -LiteralPath $script:installLogFile) {
+            Remove-Item -LiteralPath $script:installLogFile -Force
+        }
+        $manifest = Join-Path -Path $TestDrive -ChildPath 'install-external.json'
+        $json = @'
+[
+  { "id": "Fake.Managed" },
+  { "id": "Fake.ExternalTool", "command": "cmd" }
+]
+'@
+        [System.IO.File]::WriteAllText($manifest, $json, (New-Object System.Text.UTF8Encoding($false)))
+
+        $res = Invoke-ScriptWithStubPath -ScriptPath $script:installScript -Arguments @('-ManifestPath', "`"$manifest`"")
+        $res.ExitCode | Should -Be 0
+        $res.StdOut | Should -Match 'Already installed: Fake\.Managed\.'
+        $res.StdOut | Should -Match 'Already available on PATH: Fake\.ExternalTool \(cmd\)\.'
+        Test-Path -LiteralPath $script:installLogFile | Should -BeFalse
     }
 }

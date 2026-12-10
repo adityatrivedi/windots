@@ -53,6 +53,16 @@ Describe 'Package and theme manifests' {
                 }
             }
         }
+
+        It 'uses a non-empty trimmed string whenever command is specified' {
+            foreach ($entry in $script:wingetEntries) {
+                if ($entry -isnot [string] -and $null -ne $entry.PSObject.Properties['command']) {
+                    $entry.command | Should -BeOfType [string]
+                    [string]::IsNullOrWhiteSpace($entry.command) | Should -BeFalse
+                    $entry.command.Trim() | Should -Be $entry.command
+                }
+            }
+        }
     }
 
     Context 'packages\windows-terminal-theme.json' {

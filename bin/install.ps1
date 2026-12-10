@@ -10,7 +10,8 @@ Safe for repeated runs and provides concise logging.
 #>
 [CmdletBinding()]
 param(
-    [switch]$Quiet
+    [switch]$Quiet,
+    [string]$ManifestPath
 )
 ############################################################
 # Initialization
@@ -24,7 +25,9 @@ Initialize-DotfilesLogging -Quiet:$Quiet
 ############################################################
 # Data / Manifest Load
 ############################################################
-$wingetPkgs = @(Get-WingetManifest -Path (Join-Path -Path $PSScriptRoot -ChildPath '..\packages\windows-winget.json'))
+$repoRoot = Split-Path -Path $PSScriptRoot -Parent
+$pkgFile = if ($ManifestPath) { (Resolve-Path -LiteralPath $ManifestPath -ErrorAction Stop).Path } else { Join-Path -Path $repoRoot -ChildPath 'packages\windows-winget.json' }
+$wingetPkgs = @(Get-WingetManifest -Path $pkgFile)
 $wingetSnapshots = Get-WingetSnapshots -Sources @($wingetPkgs | ForEach-Object { $_.Source })
 $installedIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
@@ -140,6 +143,9 @@ foreach ($pkg in $wingetPkgs) {
 
     if (Test-Installed -Id $id -Source $source) {
         Write-Ok "Already installed: $id."; continue
+    }
+    if (Test-ExternalCommandAvailable -Command $pkg.Command) {
+        Write-Ok "Already available on PATH: $id ($($pkg.Command))."; continue
     }
     try {
         Invoke-WingetInstall -Id $id -Scope $scope -Source $source -InstallerType $installerType

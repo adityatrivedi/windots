@@ -136,11 +136,11 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 
 ## Winget manifest
 
-`packages\windows-winget.json` accepts entries with an `id`, an optional `scope`, and optional custom source fields:
+`packages\windows-winget.json` accepts entries with an `id` and optional `scope`, `command`, and custom source fields:
 
 ```json
 [
-  { "id": "PackageName" },
+  { "id": "PackageName", "command": "tool" },
   { "id": "PackageName2", "scope": "machine" },
   {
     "id": "Superlogical.RexServer",
@@ -148,13 +148,15 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
     "source": "rex",
     "sourceArg": "https://pkgs.superlogical.com/rex/winget",
     "sourceType": "Microsoft.Rest",
-    "installerType": "msi"
+    "installerType": "msi",
+    "command": "rex"
   }
 ]
 ```
 
 - Entries default to the `user` scope, which does not require elevation.
 - Set `"scope": "machine"` for packages that require machine-level installation.
+- Set `"command"` to the binary name for CLI tools so `install.ps1`, `audit.ps1`, and `self-test.ps1` detect installations on `PATH` outside winget.
 - Set `source`, `sourceArg`, and `sourceType` to register an explicit custom winget source before installing, and set `installerType` when a package requires a specific installer format.
 - Edit [packages\windows-winget.json](./packages/windows-winget.json) to add or remove packages.
 - Run `.\bin\install.ps1` to install new entries.
@@ -176,9 +178,9 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 - `ModulesInstalled` checks `PSReadLine` and `CompletionPredictor`.
 - `ProfileStub` checks that a PowerShell or WindowsPowerShell profile stub exists.
 
-`audit.ps1` checks whether installed packages match `packages\windows-winget.json`. It prints a table by default or JSON with `-Json`, and it returns one of three exit codes:
+`audit.ps1` checks whether installed packages match `packages\windows-winget.json`. When a package is absent from winget but its `"command"` binary is on `PATH`, `audit.ps1` reports the status as `External` and passes unless the entry pins an expected version. It prints a table by default or JSON with `-Json`, and it returns one of three exit codes:
 
-- `0` when all manifest packages are installed.
+- `0` when all manifest packages are installed or available as `External`.
 - `1` when packages are missing or drifted.
 - `2` when the manifest is invalid or an internal error occurs.
 

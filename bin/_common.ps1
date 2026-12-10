@@ -212,6 +212,7 @@ function Get-WingetManifest {
                 InstallerType   = ''
                 ExpectedVersion = $null
                 Pinned          = $false
+                Command         = $null
             })
         }
         else {
@@ -222,6 +223,7 @@ function Get-WingetManifest {
             $installerType = if ($null -ne $item.PSObject.Properties['installerType'] -and $null -ne $item.installerType) { [string]$item.installerType } else { '' }
             $expectedVersion = if ($null -ne $item.PSObject.Properties['version']) { $item.version } else { $null }
             $pinned = if ($null -ne $item.PSObject.Properties['pinned']) { [bool]$item.pinned } else { $false }
+            $command = if ($null -ne $item.PSObject.Properties['command'] -and -not [string]::IsNullOrWhiteSpace([string]$item.command)) { ([string]$item.command).Trim() } else { $null }
             $entries.Add([pscustomobject]@{
                 Id              = [string]$item.id
                 Scope           = $scope
@@ -231,10 +233,19 @@ function Get-WingetManifest {
                 InstallerType   = $installerType
                 ExpectedVersion = $expectedVersion
                 Pinned          = $pinned
+                Command         = $command
             })
         }
     }
     return $entries.ToArray()
+}
+
+function Test-ExternalCommandAvailable {
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()][AllowNull()][string]$Command
+    )
+    return [bool](-not [string]::IsNullOrWhiteSpace($Command) -and (Get-Command -Name $Command -ErrorAction SilentlyContinue))
 }
 
 function Get-WingetSnapshots {
