@@ -320,6 +320,33 @@ function Get-WingetInstalledVersionFromSnapshot {
     return 'UNKNOWN'
 }
 
+function Read-Utf8File {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path
+    )
+    $resolvedPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    return [System.IO.File]::ReadAllText($resolvedPath, [System.Text.Encoding]::UTF8)
+}
+
+function ConvertFrom-Jsonc {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline)][AllowEmptyString()][string]$InputText
+    )
+    process {
+        $clean = $InputText.TrimStart([char]0xFEFF)
+        # Strip // line comments and /* ... */ block comments while preserving JSON string literals
+        $clean = $clean -replace '(?s)("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*.*?\*/', '$1'
+        # Strip trailing commas before } or ] while preserving JSON string literals
+        $clean = $clean -replace '("(?:\\.|[^"\\])*")|,(?=\s*[\}\]])', '$1'
+        if ([string]::IsNullOrWhiteSpace($clean)) {
+            throw 'JSON input is empty.'
+        }
+        return ($clean | ConvertFrom-Json -ErrorAction Stop)
+    }
+}
+
 function Write-Utf8NoBomFile {
     [CmdletBinding()]
     param(

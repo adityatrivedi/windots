@@ -139,7 +139,7 @@ if (Test-Cmd fd) {
 }
 
 ############################################################
-# 3. Line Editing / Prediction (synchronous — needed for input)
+# 3. Line Editing / Prediction (synchronous - needed for input)
 ############################################################
 Import-SafeModule PSReadLine
 $psrlModule = Get-Module PSReadLine

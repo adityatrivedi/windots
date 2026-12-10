@@ -65,7 +65,7 @@ function Test-GitIdentityConfigured {
     if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
         return $false
     }
-    $content = Get-Content -Raw -LiteralPath $ConfigPath -ErrorAction SilentlyContinue
+    $content = try { Read-Utf8File -Path $ConfigPath } catch { $null }
     if ([string]::IsNullOrWhiteSpace($content)) {
         return $false
     }
@@ -90,7 +90,7 @@ function Get-ConfiguredGitName {
     if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
         return ''
     }
-    $content = Get-Content -Raw -LiteralPath $ConfigPath -ErrorAction SilentlyContinue
+    $content = try { Read-Utf8File -Path $ConfigPath } catch { $null }
     if ([string]::IsNullOrWhiteSpace($content)) {
         return ''
     }
@@ -214,7 +214,7 @@ function Save-GitIdentityFile {
                 $ErrorActionPreference = $prevEap
             }
             # Normalize CRLF written by git config on Windows back to LF without BOM
-            $normalized = ([System.IO.File]::ReadAllText($ConfigPath, [System.Text.Encoding]::UTF8) -replace "`r`n", "`n")
+            $normalized = ((Read-Utf8File -Path $ConfigPath) -replace "`r`n", "`n")
             Write-Utf8NoBomFile -Path $ConfigPath -Content $normalized
             Write-Ok "Updated $Label at $ConfigPath."
             return $true
@@ -225,7 +225,7 @@ function Save-GitIdentityFile {
             $cleanName = Get-ConfiguredGitName -ConfigPath $ConfigPath
         }
         if ([string]::IsNullOrWhiteSpace($cleanEmail)) {
-            $existingContent = Get-Content -Raw -LiteralPath $ConfigPath -ErrorAction SilentlyContinue
+            $existingContent = try { Read-Utf8File -Path $ConfigPath } catch { $null }
             $emailMatch = [regex]::Match([string]$existingContent, '(?im)^\s*email\s*=\s*(?<email>.+?)\s*$')
             if ($emailMatch.Success) {
                 $cleanEmail = Format-IniValue -Value $emailMatch.Groups['email'].Value.Trim('"', "'")

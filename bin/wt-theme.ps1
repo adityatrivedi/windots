@@ -53,7 +53,8 @@ function Find-WTSettingsPath {
 
 function Read-JsonFile {
     param([Parameter(Mandatory)][string]$Path)
-    Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json
+    $raw = Read-Utf8File -Path $Path
+    ConvertFrom-Jsonc -InputText $raw
 }
 
 function Write-JsonFile {
@@ -175,7 +176,13 @@ function Invoke-ThemeImport {
         }
     }
 
-    $backupPath = "${wtSettings}.bak"
+    $timestamp = (Get-Date).ToString('yyyyMMddHHmmss')
+    $backupPath = "${wtSettings}.bak.${timestamp}"
+    $suffix = 1
+    while (Test-Path -LiteralPath $backupPath) {
+        $backupPath = "${wtSettings}.bak.${timestamp}.${suffix}"
+        $suffix++
+    }
     Copy-Item -LiteralPath $wtSettings -Destination $backupPath -Force
 
     Write-JsonFile -Path $wtSettings -Data $settings
@@ -185,8 +192,15 @@ function Invoke-ThemeImport {
 ############################################################
 # Execution
 ############################################################
-if (-not $Export -and -not $Import) {
-    Write-Err 'Specify -Export or -Import.'; exit 1
+try {
+    if (-not $Export -and -not $Import) {
+        Write-Err 'Specify -Export or -Import.'
+        exit 1
+    }
+    if ($Export) { Invoke-ThemeExport }
+    if ($Import) { Invoke-ThemeImport }
 }
-if ($Export) { Invoke-ThemeExport }
-if ($Import) { Invoke-ThemeImport }
+catch {
+    Write-Err "Windows Terminal theme operation failed: $($_.Exception.Message)"
+    exit 1
+}

@@ -25,32 +25,73 @@ param (
 ############################################################
 if (-not $PSScriptRoot) {
     # Running via irm | iex - download and run the real bootstrap
-    $defaultZip = 'https://github.com/adityatrivedi/windots/archive/refs/heads/main.zip'
-    $dot = Join-Path $HOME '.dotfiles'
+    $archiveUrl = if (-not [string]::IsNullOrWhiteSpace($env:WINDOTS_ARCHIVE_URL)) {
+        $env:WINDOTS_ARCHIVE_URL
+    }
+    else {
+        'https://github.com/adityatrivedi/windots/archive/refs/heads/main.zip'
+    }
+    $dot = if (-not [string]::IsNullOrWhiteSpace($env:WINDOTS_DIR)) {
+        $env:WINDOTS_DIR
+    }
+    else {
+        Join-Path $HOME '.dotfiles'
+    }
 
     Write-Host '[INFO] Detected remote execution (irm | iex). Downloading repository...' -ForegroundColor Cyan
 
-    if (-not (Test-Path $dot)) { New-Item -ItemType Directory -Path $dot -Force | Out-Null }
+    if (-not (Test-Path -LiteralPath $dot)) { New-Item -ItemType Directory -Path $dot -Force | Out-Null }
 
-    $zip = Join-Path $env:TEMP 'dotfiles.zip'
-    Invoke-WebRequest -Uri $defaultZip -OutFile $zip -UseBasicParsing
+    $zip = Join-Path $env:TEMP ('dotfiles_' + [Guid]::NewGuid().ToString('N') + '.zip')
+    $tmpDir = Join-Path $env:TEMP ('dotfiles_' + [Guid]::NewGuid().ToString('N'))
+    try {
+        $localArchive = $null
+        if ($archiveUrl -match '^file://') {
+            $fileUri = [System.Uri]$archiveUrl
+            if ($fileUri.IsFile -and (Test-Path -LiteralPath $fileUri.LocalPath -PathType Leaf)) {
+                $localArchive = $fileUri.LocalPath
+            }
+            else {
+                throw "Local archive not found: $archiveUrl"
+            }
+        }
+        elseif (($archiveUrl -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*://') -and (Test-Path -LiteralPath $archiveUrl -PathType Leaf)) {
+            $localArchive = $archiveUrl
+        }
 
-    Write-Host '[INFO] Extracting repository...' -ForegroundColor Cyan
-    $tmpDir = Join-Path $env:TEMP ('dotfiles_' + [Guid]::NewGuid())
-    New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
-    Expand-Archive -Path $zip -DestinationPath $tmpDir -Force
+        if ($localArchive) {
+            Copy-Item -LiteralPath $localArchive -Destination $zip -Force
+        }
+        else {
+            Invoke-WebRequest -Uri $archiveUrl -OutFile $zip -UseBasicParsing
+        }
 
-    $inner = Get-ChildItem $tmpDir -Directory | Select-Object -First 1
-    if (-not $inner) { throw 'Archive did not contain a directory.' }
+        Write-Host '[INFO] Extracting repository...' -ForegroundColor Cyan
+        New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmpDir)
 
-    Copy-Item -Path (Join-Path $inner.FullName '*') -Destination $dot -Recurse -Force
-    Remove-Item $zip -Force -ErrorAction SilentlyContinue
-    Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        $inner = Get-ChildItem $tmpDir -Directory | Select-Object -First 1
+        if (-not $inner) { throw 'Archive did not contain a directory.' }
+
+        Copy-Item -Path (Join-Path $inner.FullName '*') -Destination $dot -Recurse -Force
+    }
+    finally {
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 
     Write-Host '[ OK ] Repository extracted. Running bootstrap...' -ForegroundColor Green
 
-    # Run the actual bootstrap from disk
-    & (Join-Path $dot 'bin\bootstrap.ps1') -ElevateLink -Verify
+    # Run the actual bootstrap from disk with ExecutionPolicy Bypass (works under Restricted)
+    $psExe = try { [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch { $null }
+    if (-not $psExe -or ((Split-Path -Leaf $psExe) -notmatch '^(?:pwsh|powershell)(?:\.exe)?$')) {
+        $psExe = if ($PSVersionTable.PSVersion.Major -ge 6) { 'pwsh' } else { 'powershell.exe' }
+    }
+    & $psExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dot 'bin\bootstrap.ps1') -ElevateLink -Verify
+    if ($LASTEXITCODE -ne 0) {
+        throw "Bootstrap failed with exit code $LASTEXITCODE."
+    }
     return
 }
 

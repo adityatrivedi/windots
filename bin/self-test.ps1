@@ -104,7 +104,7 @@ function Resolve-WTSettingsPath {
 ############################################################
 # Tests
 ############################################################
-# 1 Symlink capability (functional) – if missing but required links already exist, suppress warning
+# 1 Symlink capability (functional) - if missing but required links already exist, suppress warning
 Test-Step 'SymlinkCapability' {
     $g = [guid]::NewGuid().Guid; $src = Join-Path $env:TEMP "df_st_src_$g"; $ln = Join-Path $env:TEMP "df_st_ln_$g";
     New-Item -ItemType Directory -Path $src -ErrorAction Stop | Out-Null

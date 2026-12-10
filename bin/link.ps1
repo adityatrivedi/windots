@@ -74,9 +74,16 @@ function New-Link {
         }
         else {
             if ($Force) {
-                if ($PSCmdlet.ShouldProcess($Dst, 'Remove existing non-link before linking')) {
-                    Remove-Item -LiteralPath $Dst -Recurse -Force -Confirm:$false
-                    Write-Warn "Replaced existing non-link at $Dst."
+                $timestamp = (Get-Date).ToString('yyyyMMddHHmmss')
+                $backupPath = "${Dst}.bak.${timestamp}"
+                $suffix = 1
+                while (Test-Path -LiteralPath $backupPath) {
+                    $backupPath = "${Dst}.bak.${timestamp}.${suffix}"
+                    $suffix++
+                }
+                if ($PSCmdlet.ShouldProcess($Dst, "Back up existing non-link to $backupPath before linking")) {
+                    Move-Item -LiteralPath $Dst -Destination $backupPath -Force -Confirm:$false
+                    Write-Warn "Backed up existing non-link at $Dst to $backupPath."
                 }
                 else { return }
             }

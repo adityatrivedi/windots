@@ -17,7 +17,8 @@ param(
     [switch]$RevertTheme,
     [switch]$RemoveRepo,
     [switch]$All,
-    [string]$TargetHomePath
+    [string]$TargetHomePath,
+    [string]$SettingsPath
 )
 ############################################################
 # Initialization
@@ -188,7 +189,7 @@ function Remove-ConfigLinks {
 }
 
 function Uninstall-Packages {
-    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
     param()
     $pkgListPath = Join-Path $repoRoot 'packages\windows-winget.json'
     if (-not (Test-Path -LiteralPath $pkgListPath)) { Write-Warn 'Package list not found; skipping package uninstall.'; return }
@@ -285,20 +286,25 @@ function Revert-WTTheme {
     [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='Low')]
     param()
     $themeFile = Join-Path $repoRoot 'packages\windows-terminal-theme.json'
-    if (-not (Test-Path $themeFile)) { Write-Info 'No saved theme file; skipping theme revert.'; return }
+    if (-not (Test-Path -LiteralPath $themeFile)) { Write-Info 'No saved theme file; skipping theme revert.'; return }
 
-    $stableSettings = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
-    $wtSettingsPath = if (Test-Path -LiteralPath $stableSettings) {
-        $stableSettings
+    $wtSettingsPath = if ($SettingsPath) {
+        if (Test-Path -LiteralPath $SettingsPath) { $SettingsPath } else { $null }
     }
     else {
-        $candidates = Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal*\LocalState\settings.json" -ErrorAction SilentlyContinue
-        if (-not $candidates) { $null } else { ($candidates | Select-Object -First 1).FullName }
+        $stableSettings = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
+        if (Test-Path -LiteralPath $stableSettings) {
+            $stableSettings
+        }
+        else {
+            $candidates = Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal*\LocalState\settings.json" -ErrorAction SilentlyContinue
+            if (-not $candidates) { $null } else { ($candidates | Select-Object -First 1).FullName }
+        }
     }
     if (-not $wtSettingsPath) { Write-Info 'Windows Terminal not installed; skipping theme revert.'; return }
 
-    $theme    = Get-Content -Raw -LiteralPath $themeFile | ConvertFrom-Json
-    $settings = Get-Content -Raw -LiteralPath $wtSettingsPath | ConvertFrom-Json
+    $theme    = ConvertFrom-Jsonc -InputText (Read-Utf8File -Path $themeFile)
+    $settings = ConvertFrom-Jsonc -InputText (Read-Utf8File -Path $wtSettingsPath)
 
     # Remove imported schemes by name
     if ($settings.PSObject.Properties['schemes'] -and $theme.PSObject.Properties['schemes']) {
@@ -318,12 +324,28 @@ function Revert-WTTheme {
                 $settings.profiles.defaults.PSObject.Properties.Remove('colorScheme')
             }
         }
-        if ($pd.PSObject.Properties['font'] -and $settings.profiles.defaults.PSObject.Properties['font']) {
+        if (
+            $pd.PSObject.Properties['font'] -and
+            $null -ne $pd.font -and
+            $pd.font.PSObject.Properties['face'] -and
+            $settings.profiles.defaults.PSObject.Properties['font'] -and
+            $null -ne $settings.profiles.defaults.font -and
+            $settings.profiles.defaults.font.PSObject.Properties['face'] -and
+            $settings.profiles.defaults.font.face -eq $pd.font.face
+        ) {
             $settings.profiles.defaults.PSObject.Properties.Remove('font')
         }
     }
 
     if ($PSCmdlet.ShouldProcess($wtSettingsPath, 'Revert imported Windows Terminal theme')) {
+        $timestamp = (Get-Date).ToString('yyyyMMddHHmmss')
+        $backupPath = "${wtSettingsPath}.bak.${timestamp}"
+        $suffix = 1
+        while (Test-Path -LiteralPath $backupPath) {
+            $backupPath = "${wtSettingsPath}.bak.${timestamp}.${suffix}"
+            $suffix++
+        }
+        Copy-Item -LiteralPath $wtSettingsPath -Destination $backupPath -Force
         $json = (($settings | ConvertTo-Json -Depth 20) -replace "`r`n", "`n").TrimEnd("`n") + "`n"
         Write-Utf8NoBomFile -Path $wtSettingsPath -Content $json
         Write-Ok 'Reverted Windows Terminal theme.'
