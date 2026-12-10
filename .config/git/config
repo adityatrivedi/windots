@@ -10,6 +10,7 @@
     filemode = false
     autocrlf = input
     fsmonitor = true
+    untrackedCache = true
 [alias]
     amend = commit --amend
     branches = branch --all
