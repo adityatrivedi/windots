@@ -42,21 +42,21 @@ function Ensure-WingetSource {
         [string]$Type = 'Microsoft.Rest'
     )
     if ($null -eq $script:WingetSourcesCache) {
-        try { $script:WingetSourcesCache = winget source list 2>$null | Out-String } catch { $script:WingetSourcesCache = '' }
+        try { $script:WingetSourcesCache = (Invoke-NativeCapture -FilePath 'winget' -ArgumentList @('source', 'list') -StdoutOnly).Output } catch { $script:WingetSourcesCache = '' }
     }
     if ($script:WingetSourcesCache -match "(?im)^\s*$([regex]::Escape($Name))\s+") {
         return
     }
     Write-Info "Adding Winget source '$Name' ($Arg)."
     $sourceArgs = @('source', 'add', '--name', $Name, '--arg', $Arg, '--type', $Type, '--explicit', '--accept-source-agreements')
-    $output = & winget @sourceArgs 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $res = Invoke-NativeCapture -FilePath 'winget' -ArgumentList $sourceArgs
+    if ($res.ExitCode -ne 0) {
         Write-Info "Retrying Winget source add for '$Name' with elevation."
         $proc = Start-Process -FilePath 'winget' -ArgumentList $sourceArgs -Verb RunAs -PassThru
         $proc.WaitForExit()
-        if ($proc.ExitCode -ne 0) { throw "Failed to add Winget source '${Name}' (exit code $($proc.ExitCode)): $output" }
+        if ($proc.ExitCode -ne 0) { throw "Failed to add Winget source '${Name}' (exit code $($proc.ExitCode)): $($res.Output)" }
     }
-    try { $script:WingetSourcesCache = winget source list 2>$null | Out-String } catch { $script:WingetSourcesCache = '' }
+    try { $script:WingetSourcesCache = (Invoke-NativeCapture -FilePath 'winget' -ArgumentList @('source', 'list') -StdoutOnly).Output } catch { $script:WingetSourcesCache = '' }
 }
 
 function Test-Installed {
@@ -80,7 +80,7 @@ function Test-Installed {
     try {
         $listArgs = @('list', '--id', $Id, '-e', '--accept-source-agreements')
         if ($Source -ne 'winget') { $listArgs += @('--source', $Source) }
-        $out = & winget @listArgs 2>$null | Out-String
+        $out = (Invoke-NativeCapture -FilePath 'winget' -ArgumentList $listArgs -StdoutOnly).Output
         if (Test-WingetPackageInSnapshot -Id $Id -Snapshot $out) {
             $null = $installedIds.Add($Id)
             return $true
@@ -103,21 +103,21 @@ function Invoke-WingetInstall {
 
     if ($Scope -eq 'machine') {
         Write-Info "Installing $Id via Winget (machine-scope, source: $Source)."
-        $output = & winget @baseArgs 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "Winget installation failed for ${Id}: $output" }
+        $res = Invoke-NativeCapture -FilePath 'winget' -ArgumentList $baseArgs
+        if ($res.ExitCode -ne 0) { throw "Winget installation failed for ${Id}: $($res.Output)" }
         return
     }
 
     Write-Info "Installing $Id via Winget in user-scope (source: $Source)."
     $userArgs = $baseArgs + @('--scope', 'user')
-    $output = & winget @userArgs 2>&1
-    if ($LASTEXITCODE -eq 0) { return }
+    $res = Invoke-NativeCapture -FilePath 'winget' -ArgumentList $userArgs
+    if ($res.ExitCode -eq 0) { return }
     # Retry without scope if user-scope installer is not applicable (may prompt UAC)
-    if ($output -match 'No applicable installer found') {
+    if ($res.Output -match 'No applicable installer found') {
         Write-Info "Retrying $Id with default scope (a UAC prompt may appear)."
-        $output = & winget @baseArgs 2>&1
+        $res = Invoke-NativeCapture -FilePath 'winget' -ArgumentList $baseArgs
     }
-    if ($LASTEXITCODE -ne 0) { throw "Winget installation failed for ${Id}: $output" }
+    if ($res.ExitCode -ne 0) { throw "Winget installation failed for ${Id}: $($res.Output)" }
 }
 
 ############################################################

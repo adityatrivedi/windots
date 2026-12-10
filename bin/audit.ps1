@@ -21,7 +21,17 @@ $ErrorActionPreference = 'Stop'
 Initialize-DotfilesLogging -Quiet:$Quiet
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
-$pkgFile  = if ($ManifestPath) { (Resolve-Path -LiteralPath $ManifestPath -ErrorAction Stop).Path } else { Join-Path -Path $repoRoot -ChildPath 'packages\windows-winget.json' }
+$pkgFile  = if ($ManifestPath) {
+    if (Test-Path -LiteralPath $ManifestPath) {
+        (Resolve-Path -LiteralPath $ManifestPath -ErrorAction Stop).Path
+    }
+    else {
+        $ManifestPath
+    }
+}
+else {
+    Join-Path -Path $repoRoot -ChildPath 'packages\windows-winget.json'
+}
 if (-not (Test-Path -LiteralPath $pkgFile)) {
     if (-not $Json) { Write-Err 'Package manifest not found.' }
     exit 2

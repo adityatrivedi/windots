@@ -18,7 +18,8 @@ param(
     [switch]$RemoveRepo,
     [switch]$All,
     [string]$TargetHomePath,
-    [string]$SettingsPath
+    [string]$SettingsPath,
+    [string]$ManifestPath
 )
 ############################################################
 # Initialization
@@ -191,7 +192,17 @@ function Remove-ConfigLinks {
 function Uninstall-Packages {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
     param()
-    $pkgListPath = Join-Path $repoRoot 'packages\windows-winget.json'
+    $pkgListPath = if ($ManifestPath) {
+        if (Test-Path -LiteralPath $ManifestPath) {
+            (Resolve-Path -LiteralPath $ManifestPath -ErrorAction Stop).Path
+        }
+        else {
+            $ManifestPath
+        }
+    }
+    else {
+        Join-Path $repoRoot 'packages\windows-winget.json'
+    }
     if (-not (Test-Path -LiteralPath $pkgListPath)) { Write-Warn 'Package list not found; skipping package uninstall.'; return }
     $pkgs = @(Get-WingetManifest -Path $pkgListPath)
     $snapshots = Get-WingetSnapshots -Sources @($pkgs | ForEach-Object { $_.Source })
@@ -209,9 +220,9 @@ function Uninstall-Packages {
             if ($source -ne 'winget') {
                 $uninstallArgs += @('--source', $source)
             }
-            $output = & winget @uninstallArgs 2>&1
-            if ($LASTEXITCODE -eq 0) { Write-Ok "Uninstalled: $id." }
-            else { Write-Warn "Unable to uninstall ${id}: $output" }
+            $res = Invoke-NativeCapture -FilePath 'winget' -ArgumentList $uninstallArgs
+            if ($res.ExitCode -eq 0) { Write-Ok "Uninstalled: $id." }
+            else { Write-Warn "Unable to uninstall ${id}: $($res.Output)" }
         }
         else { Write-Info "Would uninstall: $id." }
     }

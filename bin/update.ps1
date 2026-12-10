@@ -22,6 +22,9 @@ Skip upgrading Yazi packages via ya.
 
 .PARAMETER SkipCacheClear
 Skip clearing the windots init cache under LOCALAPPDATA.
+
+.PARAMETER ManifestPath
+Optional path to a winget package manifest JSON file (defaults to packages\windows-winget.json).
 #>
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
 param(
@@ -29,7 +32,8 @@ param(
     [switch]$SkipPackages,
     [switch]$SkipNvim,
     [switch]$SkipYazi,
-    [switch]$SkipCacheClear
+    [switch]$SkipCacheClear,
+    [string]$ManifestPath
 )
 
 ############################################################
@@ -43,30 +47,6 @@ Initialize-DotfilesLogging -Quiet:$Quiet
 ############################################################
 # Functions
 ############################################################
-function Invoke-NativeCapture {
-    param(
-        [Parameter(Mandatory)][string]$FilePath,
-        [string[]]$ArgumentList = @()
-    )
-    # In Windows PowerShell 5.1, 2>&1 turns native stderr lines into ErrorRecords
-    # that terminate under $ErrorActionPreference = 'Stop'. Capture under Continue
-    # and judge success solely by $LASTEXITCODE.
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $raw = & $FilePath @ArgumentList 2>&1
-        $code = $LASTEXITCODE
-    }
-    finally {
-        $ErrorActionPreference = $prevEap
-    }
-    $text = (($raw | ForEach-Object { [string]$_ }) -join "`n").Trim()
-    return [PSCustomObject]@{
-        ExitCode = $code
-        Output   = $text
-    }
-}
-
 function Update-ManifestPackages {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
     param()
@@ -76,8 +56,13 @@ function Update-ManifestPackages {
         return
     }
 
-    $manifestPath = Join-Path -Path $PSScriptRoot -ChildPath '..\packages\windows-winget.json'
-    $pkgs = @(Get-WingetManifest -Path $manifestPath)
+    $pkgManifestPath = if ($ManifestPath) {
+        (Resolve-Path -LiteralPath $ManifestPath -ErrorAction Stop).Path
+    }
+    else {
+        Join-Path -Path $PSScriptRoot -ChildPath '..\packages\windows-winget.json'
+    }
+    $pkgs = @(Get-WingetManifest -Path $pkgManifestPath)
     $snapshots = Get-WingetSnapshots -Sources @($pkgs | ForEach-Object { $_.Source })
 
     foreach ($pkg in $pkgs) {

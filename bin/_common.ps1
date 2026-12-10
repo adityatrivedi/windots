@@ -248,6 +248,37 @@ function Test-ExternalCommandAvailable {
     return [bool](-not [string]::IsNullOrWhiteSpace($Command) -and (Get-Command -Name $Command -ErrorAction SilentlyContinue))
 }
 
+function Invoke-NativeCapture {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$ArgumentList = @(),
+        [switch]$StdoutOnly
+    )
+    # In Windows PowerShell 5.1, native stderr lines become ErrorRecords that
+    # terminate under $ErrorActionPreference = 'Stop' (even with 2>&1 or 2>$null).
+    # Capture under Continue and judge success solely by $LASTEXITCODE.
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if ($StdoutOnly) {
+            $raw = & $FilePath @ArgumentList 2>$null
+        }
+        else {
+            $raw = & $FilePath @ArgumentList 2>&1
+        }
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $prevEap
+    }
+    $text = (($raw | ForEach-Object { [string]$_ }) -join "`n").Trim()
+    return [PSCustomObject]@{
+        ExitCode = $code
+        Output   = $text
+    }
+}
+
 function Get-WingetSnapshots {
     [CmdletBinding()]
     param(
@@ -255,7 +286,8 @@ function Get-WingetSnapshots {
     )
     $snapshots = @{}
     try {
-        $snapshots['winget'] = winget list --accept-source-agreements 2>$null | Out-String
+        $res = Invoke-NativeCapture -FilePath 'winget' -ArgumentList @('list', '--accept-source-agreements') -StdoutOnly
+        $snapshots['winget'] = $res.Output
     }
     catch {
         $snapshots['winget'] = ''
@@ -263,7 +295,8 @@ function Get-WingetSnapshots {
     $customSources = @($Sources | Where-Object { $_ -and $_ -ne 'winget' } | Select-Object -Unique)
     foreach ($src in $customSources) {
         try {
-            $snapshots[$src] = winget list --source $src --accept-source-agreements 2>$null | Out-String
+            $res = Invoke-NativeCapture -FilePath 'winget' -ArgumentList @('list', '--source', $src, '--accept-source-agreements') -StdoutOnly
+            $snapshots[$src] = $res.Output
         }
         catch {
             $snapshots[$src] = ''
