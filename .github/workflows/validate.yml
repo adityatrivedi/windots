@@ -35,3 +35,64 @@ jobs:
           $ps7Modules = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'
           $env:PSModulePath = "$ps7Modules;" + $env:PSModulePath
           powershell.exe -NoProfile -File .\tests\Validate.ps1 -SkipAnalyzer
+
+  validate-nvim:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Neovim stable (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'nvim'
+          Invoke-WebRequest -Uri 'https://github.com/neovim/neovim/releases/latest/download/nvim-win64.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $dest 'nvim-win64\bin')
+
+      - name: Install Neovim stable (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          curl -fsSL https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.tar.gz -o "$RUNNER_TEMP/nvim.tar.gz"
+          mkdir -p "$RUNNER_TEMP/nvim"
+          tar -xzf "$RUNNER_TEMP/nvim.tar.gz" -C "$RUNNER_TEMP/nvim"
+          echo "$RUNNER_TEMP/nvim/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Bootstrap plugins and verify Neovim config
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nvimRoot = Join-Path $env:RUNNER_TEMP 'nvim-xdg'
+          $env:XDG_CONFIG_HOME = Join-Path $env:GITHUB_WORKSPACE '.config'
+          $env:XDG_DATA_HOME = Join-Path $nvimRoot 'data'
+          $env:XDG_STATE_HOME = Join-Path $nvimRoot 'state'
+          $env:XDG_CACHE_HOME = Join-Path $nvimRoot 'cache'
+          $env:WINDOTS_REPO_ROOT = $env:GITHUB_WORKSPACE
+          $testLua = Join-Path (Join-Path $env:GITHUB_WORKSPACE 'tests') 'Test-NeovimConfig.lua'
+
+          nvim --version | Select-Object -First 3
+
+          # Clean install: bootstrap lazy.nvim and restore pinned commits from lazy-lock.json
+          nvim --headless '+Lazy! restore' +qa
+          if ($LASTEXITCODE -ne 0) { throw "Lazy restore failed with exit code $LASTEXITCODE" }
+
+          $env:WINDOTS_NVIM_TEST_MODE = 'standalone'
+          Remove-Item -Path 'Env:SSH_TTY' -ErrorAction SilentlyContinue
+          nvim --headless "+luafile $testLua" +qa
+          if ($LASTEXITCODE -ne 0) { throw "Neovim standalone test failed with exit code $LASTEXITCODE" }
+
+          $env:WINDOTS_NVIM_TEST_MODE = 'vscode'
+          nvim --headless --cmd 'let g:vscode=1' "+luafile $testLua" +qa
+          if ($LASTEXITCODE -ne 0) { throw "Neovim vscode test failed with exit code $LASTEXITCODE" }
+
+          $env:WINDOTS_NVIM_TEST_MODE = 'ssh'
+          $env:SSH_TTY = '/dev/pts/0'
+          nvim --headless "+luafile $testLua" +qa
+          if ($LASTEXITCODE -ne 0) { throw "Neovim ssh test failed with exit code $LASTEXITCODE" }
