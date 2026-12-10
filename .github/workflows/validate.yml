@@ -3,6 +3,9 @@ name: Validate
 on:
   push:
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 16 * * 1'
 
 jobs:
   validate:
