@@ -173,17 +173,12 @@ function Invoke-StaticAnalysis {
         }
     }
 
-    if ($errors.Count -gt 0) {
+    if ($findings.Count -gt 0) {
         Write-Status "[FAIL] PSScriptAnalyzer found $($errors.Count) error(s) and $($warnings.Count) warning(s)."
         return $false
     }
 
-    if ($warnings.Count -gt 0) {
-        Write-Status "[WARN] PSScriptAnalyzer found 0 errors and $($warnings.Count) warning(s)."
-    }
-    else {
-        Write-Status "[ OK ] PSScriptAnalyzer passed with 0 errors and 0 warnings across $($Files.Count) file(s)."
-    }
+    Write-Status "[ OK ] PSScriptAnalyzer passed with 0 errors and 0 warnings across $($Files.Count) file(s)."
     return $true
 }
 

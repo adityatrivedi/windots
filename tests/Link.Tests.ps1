@@ -73,8 +73,8 @@ Describe 'bin\link.ps1' {
 
         $null = & $script:linkScript -TargetHomePath $script:targetHome -Quiet 3>&1
         $secondContent = Get-Content -LiteralPath $gitconfig -Raw
-        $matches = [regex]::Matches($secondContent, '(?im)path\s*=\s*~/.config/git/config')
-        $matches.Count | Should -Be 1
+        $includeMatches = [regex]::Matches($secondContent, '(?im)path\s*=\s*~/.config/git/config')
+        $includeMatches.Count | Should -Be 1
     }
 
     It 'preserves existing .gitconfig content when appending the XDG include' {
@@ -112,7 +112,7 @@ Describe 'bin\link.ps1' {
         Test-Path -LiteralPath $sentinel | Should -BeTrue
     }
 
-    It 'replaces an existing non-link directory when -Force is specified' {
+    It 'backs up and replaces an existing non-link directory when -Force is specified' {
         if (-not $script:canCreateSymlink) {
             Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
             return
@@ -124,12 +124,21 @@ Describe 'bin\link.ps1' {
         $sentinel = Join-Path -Path $existingDir -ChildPath 'replace-me.txt'
         Set-Content -LiteralPath $sentinel -Value 'old' -Encoding UTF8
 
-        $null = & $script:linkScript -TargetHomePath $script:targetHome -Force -Quiet 3>&1
+        $warnings = @(& $script:linkScript -TargetHomePath $script:targetHome -Force -Quiet 3>&1)
 
         $item = Get-Item -LiteralPath $existingDir -Force
         ($item.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) | Should -BeTrue
         @($item.Target) | Should -Contain (Join-Path -Path $script:repoConfig -ChildPath $targetDirName)
         Test-Path -LiteralPath $sentinel | Should -BeFalse
+
+        $homeConfig = Join-Path -Path $script:targetHome -ChildPath '.config'
+        $backups = @(Get-ChildItem -LiteralPath $homeConfig -Directory -Filter "${targetDirName}.bak.*")
+        $backups.Count | Should -Be 1
+        $backups[0].Name | Should -Match ("^$([regex]::Escape($targetDirName))\.bak\.\d{14}$")
+        $backedUpSentinel = Join-Path -Path $backups[0].FullName -ChildPath 'replace-me.txt'
+        Test-Path -LiteralPath $backedUpSentinel | Should -BeTrue
+        (Get-Content -LiteralPath $backedUpSentinel -Raw).Trim() | Should -Be 'old'
+        ($warnings | ForEach-Object { $_.Message }) -join "`n" | Should -Match ([regex]::Escape($backups[0].FullName))
     }
 
     It 'makes no filesystem changes when -WhatIf is passed on a clean home' {

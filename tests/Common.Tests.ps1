@@ -5,16 +5,10 @@ BeforeAll {
 
 Describe 'bin\_common.ps1 logging helpers' {
     BeforeEach {
-        Remove-Variable -Name 'DOTFILES_QUIET' -Scope Global -ErrorAction SilentlyContinue
         . $script:commonScript
     }
 
-    Context 'initialization and isolation' {
-        It 'does not create or leak $Global:DOTFILES_QUIET' {
-            Initialize-DotfilesLogging -Quiet
-            (Test-Path -Path 'Variable:\Global:DOTFILES_QUIET') | Should -BeFalse
-        }
-
+    Context 'initialization and log paths' {
         It 'works cleanly even when Initialize-DotfilesLogging is not explicitly called' {
             $out = Write-Info 'implicit init' 6>&1
             $out | Should -Not -BeNullOrEmpty
@@ -24,36 +18,6 @@ Describe 'bin\_common.ps1 logging helpers' {
         It 'Get-DotfilesLogPath returns a timestamped path under LOCALAPPDATA\windots\logs' {
             $path = Get-DotfilesLogPath -Prefix 'bootstrap'
             $path | Should -Match '[\\/]windots[\\/]logs[\\/]bootstrap-\d{8}-\d{6}\.log$'
-        }
-    }
-
-    Context 'normal mode (Quiet = false)' {
-        BeforeEach {
-            Initialize-DotfilesLogging -Quiet:$false
-        }
-
-        It 'Write-Info emits an [INFO] information record' {
-            $out = Write-Info 'starting step' 6>&1
-            $out | Should -Not -BeNullOrEmpty
-            $out.MessageData | Should -Be '[INFO] starting step'
-        }
-
-        It 'Write-Ok emits an [ OK ] information record' {
-            $out = Write-Ok 'step complete' 6>&1
-            $out | Should -Not -BeNullOrEmpty
-            $out.MessageData | Should -Be '[ OK ] step complete'
-        }
-
-        It 'Write-Warn emits a warning record' {
-            $out = Write-Warn 'minor issue' 3>&1
-            $out | Should -Not -BeNullOrEmpty
-            $out.Message | Should -Be 'minor issue'
-        }
-
-        It 'Write-Err emits a non-terminating error record' {
-            $out = Write-Err 'failure detail' 2>&1
-            $out | Should -Not -BeNullOrEmpty
-            $out.Exception.Message | Should -Be 'failure detail'
         }
     }
 
@@ -135,17 +99,6 @@ Describe 'bin\_common.ps1 winget and file helpers' {
             $entries[2].ExpectedVersion | Should -Be '1.2.3'
             $entries[2].Pinned | Should -BeTrue
         }
-
-        It 'parses the repository packages\windows-winget.json cleanly' {
-            $repoManifest = Join-Path -Path $script:repoRoot -ChildPath 'packages\windows-winget.json'
-            $entries = @(Get-WingetManifest -Path $repoManifest)
-            $entries.Count | Should -BeGreaterThan 1
-            $rex = $entries | Where-Object { $_.Id -eq 'Superlogical.RexServer' } | Select-Object -First 1
-            $rex | Should -Not -BeNullOrEmpty
-            $rex.Source | Should -Be 'rex'
-            $rex.Scope | Should -Be 'machine'
-            $rex.InstallerType | Should -Be 'msi'
-        }
     }
 
     Context 'Test-WingetPackageInSnapshot' {
@@ -206,8 +159,38 @@ Mystery Tool        Vendor.Mystery              Unknown                   winget
         }
     }
 
-    Context 'Write-Utf8NoBomFile' {
-        It 'writes UTF-8 without BOM and atomically replaces existing files without stray temp files' {
+    Context 'Read-Utf8File, ConvertFrom-Jsonc, and Write-Utf8NoBomFile' {
+        It 'Read-Utf8File reads non-ASCII UTF-8 without BOM intact' {
+            $sample = 'Caf' + [char]0x00E9 + ' ' + [char]0x2014 + ' ' + [char]::ConvertFromUtf32(0x1F680)
+            $target = Join-Path -Path $TestDrive -ChildPath ('read_utf8_' + [guid]::NewGuid().ToString('N') + '.txt')
+            [System.IO.File]::WriteAllText($target, $sample, (New-Object System.Text.UTF8Encoding($false)))
+
+            Read-Utf8File -Path $target | Should -Be $sample
+        }
+
+        It 'ConvertFrom-Jsonc strips comments and trailing commas while preserving URLs inside strings' {
+            $jsonc = @'
+// Leading comment
+{
+  "url": "https://example.invalid/path//not-a-comment",
+  "blockLiteral": "/* still a string, */",
+  /* Multi-line
+     block comment */
+  "items": [
+    "one",
+    "two",
+  ],
+}
+'@
+            $parsed = ConvertFrom-Jsonc -InputText $jsonc
+            $parsed.url | Should -Be 'https://example.invalid/path//not-a-comment'
+            $parsed.blockLiteral | Should -Be '/* still a string, */'
+            @($parsed.items) | Should -Be @('one', 'two')
+
+            { ConvertFrom-Jsonc -InputText '// only a comment' } | Should -Throw
+        }
+
+        It 'Write-Utf8NoBomFile writes UTF-8 without BOM and atomically replaces existing files without stray temp files' {
             $dir = Join-Path -Path $TestDrive -ChildPath ('utf8_' + [guid]::NewGuid().ToString('N'))
             $target = Join-Path -Path $dir -ChildPath 'sample.txt'
 

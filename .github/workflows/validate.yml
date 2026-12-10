@@ -22,6 +22,13 @@ jobs:
             Install-PSResource -Name PSScriptAnalyzer -Scope CurrentUser -TrustRepository -Quiet
           }
 
-      - name: Run validation suite
+      - name: Run validation suite (PowerShell 7)
         shell: pwsh
         run: pwsh -NoProfile -File .\tests\Validate.ps1 -RequireAnalyzer
+
+      - name: Run validation suite (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ps7Modules = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'
+          $env:PSModulePath = "$ps7Modules;" + $env:PSModulePath
+          powershell.exe -NoProfile -File .\tests\Validate.ps1 -SkipAnalyzer

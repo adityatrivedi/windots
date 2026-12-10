@@ -1,8 +1,7 @@
 BeforeAll {
     $script:repoRoot = Split-Path -Path $PSScriptRoot -Parent
     $script:updateScript = Join-Path -Path $script:repoRoot -ChildPath 'bin\update.ps1'
-    $script:pwshCmd = Get-Command -Name 'pwsh' -ErrorAction SilentlyContinue
-    $script:shellExe = if ($script:pwshCmd) { $script:pwshCmd.Source } else { (Get-Process -Id $PID).Path }
+    $script:shellExe = (Get-Process -Id $PID).Path
 
     function Invoke-UpdateScript {
         param(
@@ -47,7 +46,9 @@ Describe 'bin\update.ps1' {
     }
 
     It 'leaves the cache untouched and exits 0 when -WhatIf is passed' {
-        $res = Invoke-UpdateScript -Arguments @('-WhatIf', '-Quiet') -LocalAppDataOverride $script:isolatedLocal
+        $res = Invoke-UpdateScript `
+            -Arguments @('-SkipPackages', '-SkipNvim', '-SkipYazi', '-WhatIf', '-Quiet') `
+            -LocalAppDataOverride $script:isolatedLocal
 
         $res.ExitCode | Should -Be 0
         Test-Path -LiteralPath $script:cacheDir -PathType Container | Should -BeTrue
@@ -55,22 +56,20 @@ Describe 'bin\update.ps1' {
         (Get-Content -LiteralPath $script:sentinel -Raw).Trim() | Should -Be '# cached init'
     }
 
-    It 'clears an isolated LOCALAPPDATA\windots-cache directory cleanly when -SkipPackages -SkipNvim -SkipYazi are passed' {
-        $res = Invoke-UpdateScript `
-            -Arguments @('-SkipPackages', '-SkipNvim', '-SkipYazi', '-Quiet') `
-            -LocalAppDataOverride $script:isolatedLocal
-
-        $res.ExitCode | Should -Be 0
-        $res.StdErr.Trim() | Should -BeNullOrEmpty
-        Test-Path -LiteralPath $script:cacheDir | Should -BeFalse
-    }
-
-    It 'preserves the cache when -SkipCacheClear is passed' {
-        $res = Invoke-UpdateScript `
+    It 'respects -SkipCacheClear and otherwise clears LOCALAPPDATA\windots-cache cleanly' {
+        $resSkip = Invoke-UpdateScript `
             -Arguments @('-SkipPackages', '-SkipNvim', '-SkipYazi', '-SkipCacheClear', '-Quiet') `
             -LocalAppDataOverride $script:isolatedLocal
 
-        $res.ExitCode | Should -Be 0
+        $resSkip.ExitCode | Should -Be 0
         Test-Path -LiteralPath $script:sentinel -PathType Leaf | Should -BeTrue
+
+        $resClear = Invoke-UpdateScript `
+            -Arguments @('-SkipPackages', '-SkipNvim', '-SkipYazi', '-Quiet') `
+            -LocalAppDataOverride $script:isolatedLocal
+
+        $resClear.ExitCode | Should -Be 0
+        $resClear.StdErr.Trim() | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $script:cacheDir | Should -BeFalse
     }
 }

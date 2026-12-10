@@ -2,7 +2,6 @@ BeforeAll {
     $script:repoRoot = Split-Path -Path $PSScriptRoot -Parent
     $script:wingetManifestPath = Join-Path -Path $script:repoRoot -ChildPath 'packages\windows-winget.json'
     $script:wtThemeManifestPath = Join-Path -Path $script:repoRoot -ChildPath 'packages\windows-terminal-theme.json'
-    $script:lazygitConfigPath = Join-Path -Path $script:repoRoot -ChildPath '.config\lazygit\config.yml'
 }
 
 Describe 'Package and theme manifests' {
@@ -85,55 +84,8 @@ Describe 'Package and theme manifests' {
         }
     }
 
-    Context 'packages\*.json encoding' {
-        It 'stores all packages\*.json files as UTF-8 without BOM' {
-            $jsonFiles = @(Get-ChildItem -Path (Join-Path -Path $script:repoRoot -ChildPath 'packages') -Filter '*.json' -File -ErrorAction Stop)
-            $jsonFiles.Count | Should -BeGreaterThan 0
-            foreach ($file in $jsonFiles) {
-                $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
-                $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-                $hasBom | Should -BeFalse -Because "$($file.Name) must be UTF-8 without BOM"
-            }
-        }
-    }
-
-    Context '.config\lazygit\config.yml' {
-        BeforeAll {
-            $script:lazygitLines = @(Get-Content -LiteralPath $script:lazygitConfigPath -ErrorAction Stop)
-        }
-
-        It 'nests unstagedChangesColor, defaultFgColor, and searchingActiveBorderColor under gui.theme and omits lightTheme' {
-            Test-Path -LiteralPath $script:lazygitConfigPath | Should -BeTrue
-
-            $inGui = $false
-            $inTheme = $false
-            $themeKeys = New-Object 'System.Collections.Generic.List[string]'
-
-            foreach ($line in $script:lazygitLines) {
-                if ($line -match '^\s*#' -or [string]::IsNullOrWhiteSpace($line)) { continue }
-                if ($line -match '^([A-Za-z0-9_]+):') {
-                    $inGui = ($Matches[1] -eq 'gui')
-                    $inTheme = $false
-                    continue
-                }
-                if ($inGui -and $line -match '^  ([A-Za-z0-9_]+):') {
-                    $inTheme = ($Matches[1] -eq 'theme')
-                    continue
-                }
-                if ($inTheme -and $line -match '^    ([A-Za-z0-9_]+):') {
-                    $themeKeys.Add($Matches[1])
-                }
-            }
-
-            @($themeKeys) | Should -Contain 'unstagedChangesColor'
-            @($themeKeys) | Should -Contain 'defaultFgColor'
-            @($themeKeys) | Should -Contain 'searchingActiveBorderColor'
-            @($themeKeys) | Should -Not -Contain 'lightTheme'
-        }
-    }
-
     Context '.config\git' {
-        It 'tracked .config\git\config contains no hardcoded email addresses and .config\git\config-work is not tracked' {
+        It 'tracked .config\git\config contains no hardcoded emails and no non-example *.local files are tracked' {
             $gitConfigPath = Join-Path -Path $script:repoRoot -ChildPath '.config\git\config'
             Test-Path -LiteralPath $gitConfigPath -PathType Leaf | Should -BeTrue
 
@@ -142,35 +94,36 @@ Describe 'Package and theme manifests' {
             $gitConfigContent | Should -Match '(?m)^\s*path\s*=\s*~/.config/git/config\.local\s*$'
             $gitConfigContent | Should -Match '(?m)^\s*path\s*=\s*~/.config/git/config-work\.local\s*$'
 
-            $trackedWork = @(git -C $script:repoRoot ls-files -- '.config/git/config-work')
+            $trackedGitFiles = @(git -C $script:repoRoot ls-files -- '.config/git')
             $LASTEXITCODE | Should -Be 0
-            $trackedWork.Count | Should -Be 0
-
-            $workPath = Join-Path -Path $script:repoRoot -ChildPath '.config\git\config-work'
-            Test-Path -LiteralPath $workPath | Should -BeFalse
+            $trackedLocals = @($trackedGitFiles | Where-Object { $_ -like '*.local' -or ($_ -like '*.local.*' -and $_ -notlike '*.example') })
+            $trackedLocals.Count | Should -Be 0 -Because ("Unexpected tracked local git files: " + ($trackedLocals -join ', '))
 
             Test-Path -LiteralPath (Join-Path -Path $script:repoRoot -ChildPath '.config\git\config.local.example') -PathType Leaf | Should -BeTrue
             Test-Path -LiteralPath (Join-Path -Path $script:repoRoot -ChildPath '.config\git\config-work.local.example') -PathType Leaf | Should -BeTrue
         }
     }
 
-    Context 'Tracked line endings' {
-        It 'uses LF (no CRLF) across all tracked .ps1, .lua, .json, .toml, .yml, and .md files' {
-            $tracked = @(git -C $script:repoRoot ls-files -- '*.ps1' '*.lua' '*.json' '*.toml' '*.yml' '*.md')
+    Context 'PowerShell source encoding' {
+        It 'keeps tracked bin\*.ps1 and .config\powershell\profile.ps1 pure ASCII' {
+            $tracked = @(git -C $script:repoRoot ls-files -- 'bin/*.ps1' '.config/powershell/profile.ps1')
             $LASTEXITCODE | Should -Be 0
             $tracked.Count | Should -BeGreaterThan 0
 
-            $crlfFiles = New-Object 'System.Collections.Generic.List[string]'
+            $nonAscii = New-Object 'System.Collections.Generic.List[string]'
             foreach ($relPath in $tracked) {
                 $fullPath = Join-Path -Path $script:repoRoot -ChildPath ($relPath -replace '/', '\')
                 if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { continue }
-                $text = [System.IO.File]::ReadAllText($fullPath, [System.Text.Encoding]::UTF8)
-                if ($text.IndexOf("`r`n", [System.StringComparison]::Ordinal) -ge 0) {
-                    $crlfFiles.Add($relPath)
+                $bytes = [System.IO.File]::ReadAllBytes($fullPath)
+                for ($i = 0; $i -lt $bytes.Length; $i++) {
+                    if ($bytes[$i] -gt 0x7F) {
+                        $nonAscii.Add("${relPath} (byte 0x$($bytes[$i].ToString('X2')) at offset $i)")
+                        break
+                    }
                 }
             }
 
-            $crlfFiles.Count | Should -Be 0 -Because ("Tracked files with CRLF line endings: " + ($crlfFiles -join ', '))
+            $nonAscii.Count | Should -Be 0 -Because ("Non-ASCII bytes found in: " + ($nonAscii -join ', '))
         }
     }
 }

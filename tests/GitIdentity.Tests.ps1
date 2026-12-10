@@ -1,8 +1,7 @@
 BeforeAll {
     $script:repoRoot = Split-Path -Path $PSScriptRoot -Parent
     $script:gitIdentityScript = Join-Path -Path $script:repoRoot -ChildPath 'bin\git-identity.ps1'
-    $script:pwshCmd = Get-Command -Name 'pwsh' -ErrorAction SilentlyContinue
-    $script:shellExe = if ($script:pwshCmd) { $script:pwshCmd.Source } else { (Get-Process -Id $PID).Path }
+    $script:shellExe = (Get-Process -Id $PID).Path
 
     function Invoke-GitIdentity {
         param(

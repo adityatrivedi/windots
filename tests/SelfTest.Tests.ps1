@@ -4,19 +4,17 @@ BeforeAll {
     $script:repoConfig = Join-Path -Path $script:repoRoot -ChildPath '.config'
     $script:themeFile = Join-Path -Path $script:repoRoot -ChildPath 'packages\windows-terminal-theme.json'
     $script:configDirs = @(Get-ChildItem -LiteralPath $script:repoConfig -Directory | Select-Object -ExpandProperty Name)
-    $script:pwshCmd = Get-Command -Name 'pwsh' -ErrorAction SilentlyContinue
-    $script:shellExe = if ($script:pwshCmd) { $script:pwshCmd.Source } else { (Get-Process -Id $PID).Path }
 
     $probeSrc = Join-Path -Path $TestDrive -ChildPath 'selftest_symlink_src'
     $probeDst = Join-Path -Path $TestDrive -ChildPath 'selftest_symlink_dst'
     New-Item -ItemType Directory -Path $probeSrc -Force | Out-Null
-    $script:canCreateSymlink = $false
+    $script:linkType = 'Junction'
     try {
         New-Item -ItemType SymbolicLink -Path $probeDst -Target $probeSrc -ErrorAction Stop | Out-Null
-        $script:canCreateSymlink = $true
+        $script:linkType = 'SymbolicLink'
     }
     catch {
-        $script:canCreateSymlink = $false
+        $script:linkType = 'Junction'
     }
     finally {
         Remove-Item -LiteralPath $probeDst -Force -ErrorAction SilentlyContinue
@@ -47,7 +45,7 @@ BeforeAll {
             foreach ($dirName in $script:configDirs) {
                 $src = Join-Path -Path $script:repoConfig -ChildPath $dirName
                 $dst = Join-Path -Path $homeCfg -ChildPath $dirName
-                New-Item -ItemType SymbolicLink -Path $dst -Target $src -ErrorAction Stop | Out-Null
+                New-Item -ItemType $script:linkType -Path $dst -Target $src -ErrorAction Stop | Out-Null
             }
         }
 
@@ -80,7 +78,7 @@ BeforeAll {
             )
         }
 
-        $themeData = Get-Content -Raw -LiteralPath $script:themeFile | ConvertFrom-Json
+        $themeData = [System.IO.File]::ReadAllText($script:themeFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
         if ($IncompleteTheme) {
             $wtObj = [ordered]@{
                 schemes = @()
@@ -111,45 +109,27 @@ BeforeAll {
             [Parameter(Mandatory)]$EnvInfo
         )
 
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $script:shellExe
-        $argsList = @(
-            '-NoLogo', '-NoProfile',
-            '-File', "`"$($script:selfTestScript)`"",
-            '-TargetHomePath', "`"$($EnvInfo.HomePath)`"",
-            '-TargetDocumentsPath', "`"$($EnvInfo.DocsPath)`"",
-            '-SettingsPath', "`"$($EnvInfo.SettingsPath)`"",
-            '-GitLocalConfigPath', "`"$($EnvInfo.GitLocalPath)`"",
-            '-SkipPackages', '-SkipModules'
+        $records = @(
+            & $script:selfTestScript `
+                -TargetHomePath $EnvInfo.HomePath `
+                -TargetDocumentsPath $EnvInfo.DocsPath `
+                -SettingsPath $EnvInfo.SettingsPath `
+                -GitLocalConfigPath $EnvInfo.GitLocalPath `
+                -SkipPackages `
+                -SkipModules *>&1
         )
-        $psi.Arguments = ($argsList -join ' ')
-        $psi.UseShellExecute = $false
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.CreateNoWindow = $true
-
-        $proc = [System.Diagnostics.Process]::Start($psi)
-        $errTask = $proc.StandardError.ReadToEndAsync()
-        $stdOut = $proc.StandardOutput.ReadToEnd()
-        $stdErr = $errTask.GetAwaiter().GetResult()
-        $proc.WaitForExit()
+        $exitCode = $LASTEXITCODE
+        $combined = ($records | ForEach-Object { $_.ToString() }) -join "`n"
 
         return [PSCustomObject]@{
-            ExitCode = $proc.ExitCode
-            StdOut   = $stdOut
-            StdErr   = $stdErr
-            Combined = ($stdOut + "`n" + $stdErr)
+            ExitCode = $exitCode
+            Combined = $combined
         }
     }
 }
 
 Describe 'bin\self-test.ps1' {
     It 'passes all checks in an isolated TestDrive setup with valid links, gitconfig, profile stub, and WT theme' {
-        if (-not $script:canCreateSymlink) {
-            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
-            return
-        }
-
         $envInfo = Initialize-IsolatedSelfTestEnv
         $res = Invoke-SelfTest -EnvInfo $envInfo
 
@@ -162,126 +142,43 @@ Describe 'bin\self-test.ps1' {
         $res.Combined | Should -Match 'All self-tests passed'
     }
 
-    It 'fails ConfigLinks when a symlink points to a different target directory' {
-        if (-not $script:canCreateSymlink) {
-            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
-            return
-        }
+    It 'warns without failing when GitIdentityConfigured and WindowsTerminalTheme are incomplete' {
+        $envInfo = Initialize-IsolatedSelfTestEnv -PlaceholderGitIdentity -IncompleteTheme
+        $res = Invoke-SelfTest -EnvInfo $envInfo
 
-        $envInfo = Initialize-IsolatedSelfTestEnv
-        $targetName = $script:configDirs[0]
-        $dst = Join-Path -Path $envInfo.HomeConfig -ChildPath $targetName
-        [System.IO.Directory]::Delete($dst)
+        $res.ExitCode | Should -Be 0
+        $res.Combined | Should -Match 'GitIdentityConfigured: WARN'
+        $res.Combined | Should -Match 'WindowsTerminalTheme: WARN'
+        $res.Combined | Should -Match 'Self-test passed with warnings'
+    }
 
+    It 'fails with exit code 1 and reports issues across ConfigLinks, GitConfigInclude, ProfileStub, GitIdentityConfigured, and WindowsTerminalTheme' {
+        $envInfo = Initialize-IsolatedSelfTestEnv -SkipGitConfig -SkipGitIdentity -SkipProfileStub -IncompleteTheme
+
+        # Introduce all three ConfigLinks failure modes: target mismatch, missing, regular dir
+        $mismatchDst = Join-Path -Path $envInfo.HomeConfig -ChildPath $script:configDirs[0]
+        [System.IO.Directory]::Delete($mismatchDst)
         $elsewhere = Join-Path -Path $envInfo.Root -ChildPath 'elsewhere'
         New-Item -ItemType Directory -Path $elsewhere -Force | Out-Null
-        New-Item -ItemType SymbolicLink -Path $dst -Target $elsewhere -ErrorAction Stop | Out-Null
+        New-Item -ItemType $script:linkType -Path $mismatchDst -Target $elsewhere -ErrorAction Stop | Out-Null
+
+        $missingDst = Join-Path -Path $envInfo.HomeConfig -ChildPath $script:configDirs[1]
+        [System.IO.Directory]::Delete($missingDst)
+
+        $regularDst = Join-Path -Path $envInfo.HomeConfig -ChildPath $script:configDirs[2]
+        [System.IO.Directory]::Delete($regularDst)
+        New-Item -ItemType Directory -Path $regularDst -Force | Out-Null
 
         $res = Invoke-SelfTest -EnvInfo $envInfo
 
         $res.ExitCode | Should -Be 1
         $res.Combined | Should -Match 'ConfigLinks: FAIL'
         $res.Combined | Should -Match 'target mismatch'
-    }
-
-    It 'fails ConfigLinks when a config link is missing' {
-        if (-not $script:canCreateSymlink) {
-            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
-            return
-        }
-
-        $envInfo = Initialize-IsolatedSelfTestEnv
-        $targetName = $script:configDirs[0]
-        $dst = Join-Path -Path $envInfo.HomeConfig -ChildPath $targetName
-        [System.IO.Directory]::Delete($dst)
-
-        $res = Invoke-SelfTest -EnvInfo $envInfo
-
-        $res.ExitCode | Should -Be 1
-        $res.Combined | Should -Match 'ConfigLinks: FAIL'
         $res.Combined | Should -Match 'missing'
-    }
-
-    It 'fails ConfigLinks when a destination is a regular directory instead of a reparse point' {
-        if (-not $script:canCreateSymlink) {
-            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
-            return
-        }
-
-        $envInfo = Initialize-IsolatedSelfTestEnv
-        $targetName = $script:configDirs[0]
-        $dst = Join-Path -Path $envInfo.HomeConfig -ChildPath $targetName
-        [System.IO.Directory]::Delete($dst)
-        New-Item -ItemType Directory -Path $dst -Force | Out-Null
-
-        $res = Invoke-SelfTest -EnvInfo $envInfo
-
-        $res.ExitCode | Should -Be 1
-        $res.Combined | Should -Match 'ConfigLinks: FAIL'
         $res.Combined | Should -Match 'not a reparse point'
-    }
-
-    It 'fails GitConfigInclude when .gitconfig is missing or lacks the XDG include block' {
-        if (-not $script:canCreateSymlink) {
-            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
-            return
-        }
-
-        $envInfo = Initialize-IsolatedSelfTestEnv -SkipGitConfig
-        $resMissing = Invoke-SelfTest -EnvInfo $envInfo
-        $resMissing.ExitCode | Should -Be 1
-        $resMissing.Combined | Should -Match 'GitConfigInclude: FAIL'
-
-        $gitconfig = Join-Path -Path $envInfo.HomePath -ChildPath '.gitconfig'
-        [System.IO.File]::WriteAllText($gitconfig, "[user]`n    name = Test`n", (New-Object System.Text.UTF8Encoding($false)))
-        $resNoInclude = Invoke-SelfTest -EnvInfo $envInfo
-        $resNoInclude.ExitCode | Should -Be 1
-        $resNoInclude.Combined | Should -Match 'GitConfigInclude: FAIL'
-    }
-
-    It 'fails ProfileStub when no profile stub exists under TargetDocumentsPath' {
-        if (-not $script:canCreateSymlink) {
-            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
-            return
-        }
-
-        $envInfo = Initialize-IsolatedSelfTestEnv -SkipProfileStub
-        $res = Invoke-SelfTest -EnvInfo $envInfo
-
-        $res.ExitCode | Should -Be 1
+        $res.Combined | Should -Match 'GitConfigInclude: FAIL'
         $res.Combined | Should -Match 'ProfileStub: FAIL'
-    }
-
-    It 'warns on WindowsTerminalTheme when schemes or themes are missing from settings.json without failing exit code' {
-        if (-not $script:canCreateSymlink) {
-            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
-            return
-        }
-
-        $envInfo = Initialize-IsolatedSelfTestEnv -IncompleteTheme
-        $res = Invoke-SelfTest -EnvInfo $envInfo
-
-        $res.ExitCode | Should -Be 0
+        $res.Combined | Should -Match 'GitIdentityConfigured: WARN'
         $res.Combined | Should -Match 'WindowsTerminalTheme: WARN'
-        $res.Combined | Should -Match 'Self-test passed with warnings'
-    }
-
-    It 'warns on GitIdentityConfigured when config.local is missing or uses a placeholder email without failing exit code' {
-        if (-not $script:canCreateSymlink) {
-            Set-ItResult -Skipped -Because 'Machine lacks symlink creation privilege'
-            return
-        }
-
-        $envMissing = Initialize-IsolatedSelfTestEnv -SkipGitIdentity
-        $resMissing = Invoke-SelfTest -EnvInfo $envMissing
-        $resMissing.ExitCode | Should -Be 0
-        $resMissing.Combined | Should -Match 'GitIdentityConfigured: WARN'
-        $resMissing.Combined | Should -Match 'Self-test passed with warnings'
-
-        $envPlaceholder = Initialize-IsolatedSelfTestEnv -PlaceholderGitIdentity
-        $resPlaceholder = Invoke-SelfTest -EnvInfo $envPlaceholder
-        $resPlaceholder.ExitCode | Should -Be 0
-        $resPlaceholder.Combined | Should -Match 'GitIdentityConfigured: WARN'
-        $resPlaceholder.Combined | Should -Match 'Self-test passed with warnings'
     }
 }

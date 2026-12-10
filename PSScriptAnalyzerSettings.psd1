@@ -9,6 +9,8 @@
     'PSAvoidUsingWriteHost'
     # Intentional shell navigation shortcut (`function ~`) in .config/powershell/profile.ps1
     'PSReservedCmdletChar'
+    # Suppress false positives on scriptblocks, Pester hooks, and wrapper functions
+    'PSReviewUnusedParameter'
     # Existing helper names across bin/ and profile (Ensure-*, Refresh-*, Revert-*)
     'PSUseApprovedVerbs'
     # Repository standardizes on UTF-8 without BOM (.editorconfig / .gitattributes)
