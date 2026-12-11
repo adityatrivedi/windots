@@ -14,6 +14,23 @@ if (-not $env:EDITOR) { $env:EDITOR = 'nvim' }
 if (-not $env:PAGER) { $env:PAGER = 'bat' }
 if (-not $env:BAT_CONFIG_DIR) { $env:BAT_CONFIG_DIR = Join-Path $env:XDG_CONFIG_HOME 'bat' }
 if (-not $env:BAT_CONFIG_PATH) { $env:BAT_CONFIG_PATH = Join-Path $env:BAT_CONFIG_DIR 'config' }
+if (-not $env:BAT_PAGER) {
+    if (Get-Command -Name 'less' -ErrorAction SilentlyContinue) {
+        $env:BAT_PAGER = 'less -FRX'
+    }
+    else {
+        $gitBin = Get-Command -Name 'git' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        $gitLess = if ($gitBin -and $gitBin.Source) {
+            Join-Path (Split-Path (Split-Path $gitBin.Source -Parent) -Parent) 'usr\bin\less.exe'
+        }
+        if ($gitLess -and (Test-Path -LiteralPath $gitLess -PathType Leaf)) {
+            $env:BAT_PAGER = "`"$gitLess`" -FRX"
+        }
+        else {
+            $env:BAT_PAGER = 'builtin'
+        }
+    }
+}
 
 # Prevent routing of native command failures through $ErrorActionPreference
 $PSNativeCommandUseErrorActionPreference = $false
