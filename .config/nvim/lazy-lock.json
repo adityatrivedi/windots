@@ -1,7 +1,7 @@
 {
   "catppuccin": { "branch": "main", "commit": "edefef779ab08ce1a4a404713e3012b0d202bd35" },
-  "diffview.nvim": { "branch": "main", "commit": "8d2a7b28a38e91fea163e27da7dc2fd885e708ff" },
-  "gitsigns.nvim": { "branch": "main", "commit": "c932f605baf74156ecfd2f6de4e498cdb815e310" },
+  "diffview.nvim": { "branch": "main", "commit": "fc4438ab0be5a9c0f7d7e739be065a6ba73e0d39" },
+  "gitsigns.nvim": { "branch": "main", "commit": "18afa45c4ca6dc8aaf6dacaca7559fc5c290cb48" },
   "lazy.nvim": { "branch": "main", "commit": "306a05526ada86a7b30af95c5cc81ffba93fef97" },
   "lualine.nvim": { "branch": "master", "commit": "221ce6b2d999187044529f49da6554a92f740a96" },
   "markdown.nvim": { "branch": "master", "commit": "b2fd7066a1be273ac98ec8cbeef2898912118d06" },
@@ -10,6 +10,7 @@
   "nvim-web-devicons": { "branch": "master", "commit": "ff24e6b2dca4468aceb55418aa6938273dadb8eb" },
   "plenary.nvim": { "branch": "master", "commit": "74b06c6c75e4eeb3108ec01852001636d85a932b" },
   "render-markdown.nvim": { "branch": "main", "commit": "d0eec75532054052517b493f70d9e804fb40a35c" },
+  "snacks.nvim": { "branch": "main", "commit": "c3c86b1f7bd0b5da81f04d6a36b137ae50f2f44e" },
   "telescope.nvim": { "branch": "master", "commit": "5255aa27c422de944791318024167ad5d40aad20" },
   "which-key.nvim": { "branch": "main", "commit": "3aab2147e74890957785941f0c1ad87d0a44c15a" },
   "zen-mode.nvim": { "branch": "main", "commit": "8564ce6d29ec7554eb9df578efa882d33b3c23a7" }

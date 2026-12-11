@@ -63,6 +63,7 @@ if mode == 'vscode' then
       'which-key.nvim',
       'render-markdown.nvim',
       'zen-mode.nvim',
+      'snacks.nvim',
     }
     for _, name in ipairs(forbidden) do
       local p = lazy_cfg.plugins[name]
@@ -118,6 +119,7 @@ else
       'gitsigns.nvim',
       'diffview.nvim',
       'mason.nvim',
+      'snacks.nvim',
     }
     for _, name in ipairs(expected_plugins) do
       local p = lazy_cfg.plugins[name]
@@ -172,7 +174,7 @@ else
   vim.cmd('edit ' .. vim.fn.fnameescape(readme))
   local md_buf = vim.api.nvim_get_current_buf()
   check(vim.bo[md_buf].filetype == 'markdown', 'expected markdown filetype on README.md')
-  for _, key in ipairs({ '<leader>mo', '<leader>md', '<leader>mD', '<leader>mr', '<leader>mz' }) do
+  for _, key in ipairs({ '<leader>mo', '<leader>md', '<leader>mD', '<leader>mI', '<leader>mr', '<leader>mz' }) do
     check(has_keymap('n', key, md_buf), 'missing markdown buffer keymap: ' .. key)
   end
   if vim.fn.has('clipboard') == 1 then

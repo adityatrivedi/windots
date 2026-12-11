@@ -163,6 +163,46 @@ map('n', 'o', function()
   vim.api.nvim_feedkeys('o', 'n', false)
 end, { desc = 'Open line with Markdown list continuation' })
 
+-- Open Markdown image under cursor (or nearest image in buffer) on the client machine
+local function open_markdown_image()
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local cursor_row = vim.api.nvim_win_get_cursor(0)[1]
+  local best_src, best_dist = nil, math.huge
+
+  for lnum, line in ipairs(lines) do
+    for target in line:gmatch('!%[[^%]]*%]%(([^)%s]+)') do
+      local dist = math.abs(lnum - cursor_row)
+      if dist < best_dist then
+        best_src = target:gsub('^<', ''):gsub('>$', '')
+        best_dist = dist
+      end
+    end
+  end
+
+  if not best_src then
+    vim.notify('No Markdown image found in buffer', vim.log.levels.INFO)
+    return
+  end
+
+  local resolved = best_src
+  if not best_src:match('^https?://') then
+    local buf_dir = vim.fs.dirname(vim.api.nvim_buf_get_name(buf))
+    resolved = vim.fs.normalize(vim.fs.joinpath(buf_dir, best_src))
+    if vim.fn.filereadable(resolved) ~= 1 then
+      vim.notify('Image not found: ' .. resolved, vim.log.levels.WARN)
+      return
+    end
+  end
+
+  if vim.env.TERM_PROGRAM == 'rex' and vim.fn.executable('rex') == 1 then
+    vim.system({ 'rex', 'open', resolved }, { detach = true })
+    vim.notify('Opening via rex open: ' .. vim.fs.basename(resolved), vim.log.levels.INFO)
+  else
+    vim.ui.open(resolved)
+    vim.notify('Opening image: ' .. vim.fs.basename(resolved), vim.log.levels.INFO)
+  end
+end
+
 -- Buffer-local <leader>m* Markdown keymaps
 if not vim.g.vscode then
   local mermaid = require('config.mermaid')
@@ -176,6 +216,7 @@ if not vim.g.vscode then
   map('n', '<leader>mD', function()
     mermaid.toggle(buf)
   end, { desc = 'Toggle inline Mermaid diagrams' })
+  map('n', '<leader>mI', open_markdown_image, { desc = 'Open image externally (rex open / OS viewer)' })
 end
 
 map('n', '<leader>mo', markdown_outline, { desc = 'Markdown heading outline' })

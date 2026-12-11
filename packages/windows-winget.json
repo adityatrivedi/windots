@@ -8,6 +8,7 @@
   { "id": "Git.Git", "command": "git" },
   { "id": "GitHub.Copilot" },
   { "id": "GitHub.CopilotApp" },
+  { "id": "ImageMagick.ImageMagick", "command": "magick" },
   { "id": "JesseDuffield.lazygit", "command": "lazygit" },
   { "id": "jqlang.jq", "command": "jq" },
   { "id": "junegunn.fzf", "command": "fzf" },
