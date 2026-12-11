@@ -156,7 +156,7 @@ if (-not $SkipPackages) {
 # 4 PS Modules (fallback to InstalledModule if ListAvailable misses it)
 if (-not $SkipModules) {
     Test-Step 'ModulesInstalled' {
-        foreach ($m in 'PSReadLine', 'CompletionPredictor') {
+        foreach ($m in 'PSReadLine', 'CompletionPredictor', 'PSFzf') {
             $list = Get-Module -ListAvailable -Name $m -ErrorAction SilentlyContinue
             if (-not $list) {
                 $inst = Get-InstalledModule -Name $m -ErrorAction SilentlyContinue

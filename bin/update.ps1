@@ -4,9 +4,8 @@ Performs incremental maintenance updates for packages, plugins, and caches.
 
 .DESCRIPTION
 Upgrades installed winget manifest packages, syncs Neovim Lazy.nvim plugins,
-upgrades Yazi packages, and clears the windots shell init cache so cached
-Starship and zoxide scripts regenerate cleanly. Respects -WhatIf across all
-mutating steps.
+and clears the windots shell init cache so cached Starship and zoxide scripts
+regenerate cleanly. Respects -WhatIf across all mutating steps.
 
 .PARAMETER Quiet
 Suppress informational messages.
@@ -16,9 +15,6 @@ Skip upgrading installed winget packages.
 
 .PARAMETER SkipNvim
 Skip syncing Neovim plugins via Lazy.nvim.
-
-.PARAMETER SkipYazi
-Skip upgrading Yazi packages via ya.
 
 .PARAMETER SkipCacheClear
 Skip clearing the windots init cache under LOCALAPPDATA.
@@ -31,7 +27,6 @@ param(
     [switch]$Quiet,
     [switch]$SkipPackages,
     [switch]$SkipNvim,
-    [switch]$SkipYazi,
     [switch]$SkipCacheClear,
     [string]$ManifestPath
 )
@@ -118,43 +113,6 @@ function Update-NeovimPlugins {
     }
 }
 
-function Update-YaziPackages {
-    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
-    param()
-
-    $yaCmd = Get-Command -Name 'ya' -ErrorAction SilentlyContinue
-    if (-not $yaCmd) {
-        Write-Info 'ya not found on PATH; skipping Yazi package upgrade.'
-        return
-    }
-
-    if ($PSCmdlet.ShouldProcess('ya', 'Upgrade Yazi packages (ya pkg upgrade)')) {
-        Write-Info 'Upgrading Yazi packages...'
-        $savedYaziConfig = $env:YAZI_CONFIG_HOME
-        if ([string]::IsNullOrWhiteSpace($savedYaziConfig)) {
-            $env:YAZI_CONFIG_HOME = Join-Path -Path $HOME -ChildPath '.config\yazi'
-        }
-        try {
-            $res = Invoke-NativeCapture -FilePath $yaCmd.Source -ArgumentList @('pkg', 'upgrade')
-        }
-        finally {
-            if ([string]::IsNullOrWhiteSpace($savedYaziConfig)) {
-                Remove-Item -Path 'Env:YAZI_CONFIG_HOME' -ErrorAction SilentlyContinue
-            }
-            else {
-                $env:YAZI_CONFIG_HOME = $savedYaziConfig
-            }
-        }
-
-        if ($res.ExitCode -eq 0) {
-            Write-Ok 'Yazi packages upgraded.'
-        }
-        else {
-            Write-Warn "Yazi package upgrade exited with code $($res.ExitCode): $($res.Output)"
-        }
-    }
-}
-
 function Clear-WindotsCache {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
     param()
@@ -184,7 +142,6 @@ function Clear-WindotsCache {
 try {
     if (-not $SkipPackages) { Update-ManifestPackages }
     if (-not $SkipNvim) { Update-NeovimPlugins }
-    if (-not $SkipYazi) { Update-YaziPackages }
     if (-not $SkipCacheClear) { Clear-WindotsCache }
     Write-Ok 'Update completed.'
     exit 0

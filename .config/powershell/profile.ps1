@@ -14,7 +14,6 @@ if (-not $env:EDITOR) { $env:EDITOR = 'nvim' }
 if (-not $env:PAGER) { $env:PAGER = 'bat' }
 if (-not $env:BAT_CONFIG_DIR) { $env:BAT_CONFIG_DIR = Join-Path $env:XDG_CONFIG_HOME 'bat' }
 if (-not $env:BAT_CONFIG_PATH) { $env:BAT_CONFIG_PATH = Join-Path $env:BAT_CONFIG_DIR 'config' }
-if (-not $env:YAZI_CONFIG_HOME) { $env:YAZI_CONFIG_HOME = Join-Path $env:XDG_CONFIG_HOME 'yazi' }
 
 # Prevent routing of native command failures through $ErrorActionPreference
 $PSNativeCommandUseErrorActionPreference = $false
@@ -169,20 +168,7 @@ if ($psrlModule) {
 }
 
 ############################################################
-# 4. Yazi Wrapper (cd on exit)
-############################################################
-function Invoke-Yazi {
-    $tmp = [System.IO.Path]::GetTempFileName()
-    yazi $args --cwd-file="$tmp"
-    $cwd = Get-Content -Path $tmp -ErrorAction SilentlyContinue
-    if ($cwd -and $cwd -ne $PWD.Path -and (Test-Path $cwd)) {
-        Set-Location -LiteralPath $cwd
-    }
-    Remove-Item -Path $tmp -ErrorAction SilentlyContinue
-}
-
-############################################################
-# 5. Eza Configuration
+# 4. Eza Configuration
 ############################################################
 function Get-ChildItemEza {
     $defaultArgs = @(
@@ -199,7 +185,7 @@ function Get-ChildItemEza {
 }
 
 ############################################################
-# 6. Aliases
+# 5. Aliases
 ############################################################
 function .. { Set-Location .. }
 function ... { Set-Location ..\.. }
@@ -227,20 +213,34 @@ if (Test-Cmd eza) {
     Set-Alias -Name ls -Value Get-ChildItemEza
 }
 Set-Alias -Name v   -Value nvim
-Set-Alias -Name y   -Value Invoke-Yazi
 
 ############################################################
-# 7. Deferred Init (loads after first prompt via OnIdle)
+# 6. Deferred Init (loads after first prompt via OnIdle)
 ############################################################
 $null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount 1 -Action {
+    $isInteractiveVt = (-not [Console]::IsOutputRedirected -and $Host.UI -and $Host.UI.SupportsVirtualTerminal)
+
     # CompletionPredictor (enhances PSReadLine predictions)
     try {
         Import-Module CompletionPredictor -ErrorAction SilentlyContinue
-        if ((Get-Module CompletionPredictor) -and -not [Console]::IsOutputRedirected -and $Host.UI -and $Host.UI.SupportsVirtualTerminal) {
+        if ((Get-Module CompletionPredictor) -and $isInteractiveVt) {
             Set-PSReadLineOption -PredictionSource HistoryAndPlugin -ErrorAction SilentlyContinue
         }
     }
     catch {
         Write-Verbose ("CompletionPredictor init failed: " + $_.Exception.Message)
+    }
+
+    # PSFzf (wires Ctrl+T file picker and Ctrl+R history search to fzf + fd)
+    if ($isInteractiveVt -and (Get-Command -Name 'fzf' -ErrorAction SilentlyContinue)) {
+        try {
+            Import-Module PSFzf -ErrorAction SilentlyContinue
+            if (Get-Module PSFzf) {
+                Set-PsFzfOption -PSReadlineChordProvider 'Ctrl+t' -PSReadlineChordReverseHistory 'Ctrl+r' -ErrorAction SilentlyContinue
+            }
+        }
+        catch {
+            Write-Verbose ("PSFzf init failed: " + $_.Exception.Message)
+        }
     }
 }

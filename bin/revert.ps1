@@ -253,7 +253,7 @@ function Remove-ProfileStubs {
 function Uninstall-Modules {
     [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='Medium')]
     param()
-    foreach ($m in @('CompletionPredictor', 'PSReadLine')) {
+    foreach ($m in @('PSFzf', 'CompletionPredictor', 'PSReadLine')) {
         try {
             if ($PSCmdlet.ShouldProcess($m, 'Uninstall module')) {
                 Uninstall-Module -Name $m -AllVersions -Force -ErrorAction SilentlyContinue

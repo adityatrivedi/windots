@@ -5,7 +5,6 @@
   { "id": "BurntSushi.ripgrep.MSVC", "command": "rg" },
   { "id": "DEVCOM.JetBrainsMonoNerdFont", "scope": "machine" },
   { "id": "eza-community.eza", "command": "eza" },
-  { "id": "Fastfetch-cli.Fastfetch", "command": "fastfetch" },
   { "id": "Git.Git", "command": "git" },
   { "id": "GitHub.Copilot" },
   { "id": "GitHub.CopilotApp" },
@@ -29,6 +28,5 @@
     "installerType": "msi",
     "command": "rex"
   },
-  { "id": "sxyazi.yazi", "command": "yazi" },
   { "id": "zig.zig", "command": "zig" }
 ]

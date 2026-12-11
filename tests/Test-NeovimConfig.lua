@@ -182,10 +182,17 @@ else
     check(copied == 'README.md:1', 'expected <leader>yl to copy README.md:1, got: ' .. tostring(copied))
   end
 
-  -- 6. JSON buffer: window-local folding must not leak to :new
+  -- 6. JSON buffer: window-local folding must not leak to :new, and jq keymaps attach when jq is on PATH
   local lockfile = vim.fs.joinpath(nvim_dir, 'lazy-lock.json')
   vim.cmd('edit ' .. vim.fn.fnameescape(lockfile))
+  local json_buf = vim.api.nvim_get_current_buf()
   check(vim.wo.foldmethod == 'expr', 'expected foldmethod=expr on JSON buffer, got ' .. tostring(vim.wo.foldmethod))
+  if vim.fn.executable('jq') == 1 then
+    check(vim.bo[json_buf].formatprg == 'jq .', 'expected formatprg=jq . on JSON buffer')
+    for _, key in ipairs({ '<leader>jf', '<leader>js', '<leader>jc' }) do
+      check(has_keymap('n', key, json_buf), 'missing JSON jq keymap: ' .. key)
+    end
+  end
   vim.cmd('new')
   check(vim.wo.foldmethod == 'manual', 'ConfigFolding leaked to :new split: ' .. tostring(vim.wo.foldmethod))
   check(vim.go.foldmethod == 'manual', 'ConfigFolding leaked to global foldmethod: ' .. tostring(vim.go.foldmethod))

@@ -94,5 +94,6 @@ Set-TrustedPSGallery
 # Requested modules
 Install-ModuleIfMissing -Name 'PSReadLine' -MinimumVersion '2.2.0'
 Install-ModuleIfMissing -Name 'CompletionPredictor'
+Install-ModuleIfMissing -Name 'PSFzf'
 
 Write-Ok 'Module installation workflow completed.'

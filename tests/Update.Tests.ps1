@@ -47,7 +47,7 @@ Describe 'bin\update.ps1' {
 
     It 'leaves the cache untouched and exits 0 when -WhatIf is passed' {
         $res = Invoke-UpdateScript `
-            -Arguments @('-SkipPackages', '-SkipNvim', '-SkipYazi', '-WhatIf', '-Quiet') `
+            -Arguments @('-SkipPackages', '-SkipNvim', '-WhatIf', '-Quiet') `
             -LocalAppDataOverride $script:isolatedLocal
 
         $res.ExitCode | Should -Be 0
@@ -58,14 +58,14 @@ Describe 'bin\update.ps1' {
 
     It 'respects -SkipCacheClear and otherwise clears LOCALAPPDATA\windots-cache cleanly' {
         $resSkip = Invoke-UpdateScript `
-            -Arguments @('-SkipPackages', '-SkipNvim', '-SkipYazi', '-SkipCacheClear', '-Quiet') `
+            -Arguments @('-SkipPackages', '-SkipNvim', '-SkipCacheClear', '-Quiet') `
             -LocalAppDataOverride $script:isolatedLocal
 
         $resSkip.ExitCode | Should -Be 0
         Test-Path -LiteralPath $script:sentinel -PathType Leaf | Should -BeTrue
 
         $resClear = Invoke-UpdateScript `
-            -Arguments @('-SkipPackages', '-SkipNvim', '-SkipYazi', '-Quiet') `
+            -Arguments @('-SkipPackages', '-SkipNvim', '-Quiet') `
             -LocalAppDataOverride $script:isolatedLocal
 
         $resClear.ExitCode | Should -Be 0

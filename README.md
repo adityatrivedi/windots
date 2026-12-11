@@ -62,7 +62,7 @@ Key flags for `bootstrap.ps1`:
 3. Sets `XDG_CONFIG_HOME` to `$HOME/.config` and creates the directory if it is missing.
 4. Installs winget via App Installer if winget is not present.
 5. Installs packages listed in `packages\windows-winget.json` and skips packages that are already installed.
-6. Installs the `PSReadLine` and `CompletionPredictor` PowerShell modules in the current-user scope.
+6. Installs the `PSReadLine`, `CompletionPredictor`, and `PSFzf` PowerShell modules in the current-user scope.
 7. Creates PowerShell profile stubs that dot-source `.config\powershell\profile.ps1`.
 8. Creates symlinks from `.config\*` into `$HOME/.config\*`, and adds an include entry in `%USERPROFILE%\.gitconfig` pointing to `$HOME/.config/git/config`.
 9. Calls `git-identity.ps1` to configure untracked local Git identity files in `$HOME/.config/git`.
@@ -99,7 +99,7 @@ To update installed packages, plugins, and caches without running a full bootstr
 .\bin\update.ps1
 ```
 
-`update.ps1` upgrades installed manifest packages with winget, runs `nvim --headless "+Lazy! sync" +qa`, runs `ya pkg upgrade`, and clears `%LOCALAPPDATA%\windots-cache` so cached Starship and zoxide scripts regenerate. Pass `-WhatIf` to preview each step, or pass `-SkipPackages`, `-SkipNvim`, `-SkipYazi`, or `-SkipCacheClear` to skip individual steps.
+`update.ps1` upgrades installed manifest packages with winget, runs `nvim --headless "+Lazy! sync" +qa`, and clears `%LOCALAPPDATA%\windots-cache` so cached Starship and zoxide scripts regenerate. Pass `-WhatIf` to preview each step, or pass `-SkipPackages`, `-SkipNvim`, or `-SkipCacheClear` to skip individual steps.
 
 If you installed with the remote command, re-run it. It downloads the latest archive, overwrites `~/.dotfiles`, and re-runs `bootstrap.ps1`:
 
@@ -119,7 +119,7 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 | --- | --- |
 | `bin\bootstrap.ps1` | Runs the full setup flow and writes logs to `%LOCALAPPDATA%\windots\logs`. Supports `-ElevateLink`, `-Verify`, `-GitName`, `-GitEmail`, `-WorkGitEmail`, `-NonInteractive`, and `-Quiet`. |
 | `bin\install.ps1` | Installs packages and fonts from `packages\windows-winget.json`. |
-| `bin\update.ps1` | Upgrades installed manifest packages, syncs Neovim plugins, upgrades Yazi packages, and clears the shell init cache. Supports `-WhatIf`. |
+| `bin\update.ps1` | Upgrades installed manifest packages, syncs Neovim plugins, and clears the shell init cache. Supports `-WhatIf`. |
 | `bin\modules.ps1` | Installs required PowerShell modules in the current-user scope. |
 | `bin\link.ps1` | Creates symlinks in `$HOME/.config` for every entry in `.config\`. |
 | `bin\git-identity.ps1` | Writes untracked personal and work Git identity files in `$HOME/.config/git`. Supports CLI parameters, `WINDOTS_GIT_*` environment variables, interactive prompts, `-NonInteractive`, `-Force`, and `-WhatIf`. |
@@ -175,7 +175,7 @@ git pull; .\bin\bootstrap.ps1 -ElevateLink -Verify
 - `WindowsTerminalTheme` warns when Windows Terminal `settings.json` is missing a scheme or theme from `packages\windows-terminal-theme.json`.
 - `WingetAvailable` warns when `winget` is not on `PATH`.
 - `PackagesInstalled` checks every package in `packages\windows-winget.json`.
-- `ModulesInstalled` checks `PSReadLine` and `CompletionPredictor`.
+- `ModulesInstalled` checks `PSReadLine`, `CompletionPredictor`, and `PSFzf`.
 - `ProfileStub` checks that a PowerShell or WindowsPowerShell profile stub exists.
 
 `audit.ps1` checks whether installed packages match `packages\windows-winget.json`. When a package is absent from winget but its `"command"` binary is on `PATH`, `audit.ps1` reports the status as `External` and passes unless the entry pins an expected version. It prints a table by default or JSON with `-Json`, and it returns one of three exit codes:
@@ -223,7 +223,7 @@ The central profile lives at `.config\powershell\profile.ps1`. It sets up five a
 - Sets `XDG_CONFIG_HOME`, `EDITOR`, and `PAGER`.
 - Initializes `starship`, `zoxide`, `eza`, and `bat` when those binaries are on `PATH`.
 - Sets `FZF_DEFAULT_COMMAND`, `FZF_CTRL_T_COMMAND`, and `FZF_ALT_C_COMMAND` using `fd` when `fd` is on `PATH` and those variables are unset.
-- Configures Starship, PSReadLine, and CompletionPredictor.
+- Configures Starship, PSReadLine, CompletionPredictor, and PSFzf (`Ctrl+T` for files, `Ctrl+R` for history).
 - Defines a guarded module import helper and a profile reload helper.
 
 The Documents profile stubs dot-source `.config\powershell\profile.ps1`. Running `.\bin\revert.ps1` removes those stubs.

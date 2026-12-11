@@ -22,6 +22,7 @@ return {
     spec = {
       { '<leader>f', group = 'Find' },
       { '<leader>g', group = 'Git' },
+      { '<leader>j', group = 'JSON (jq)' },
       { '<leader>l', group = 'LSP' },
       { '<leader>m', group = 'Markdown' },
       { '<leader>s', group = 'Splits / Windows' },

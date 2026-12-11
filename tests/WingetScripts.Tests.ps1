@@ -517,7 +517,7 @@ Custom Tool         Custom.MsiPkg               1.0.0          1.1.0      custom
         $res = Invoke-StubbedScript `
             -ScriptPath $script:updateScript `
             -FixtureDir $fixture `
-            -Arguments @('-ManifestPath', "`"$manifest`"", '-SkipNvim', '-SkipYazi', '-SkipCacheClear')
+            -Arguments @('-ManifestPath', "`"$manifest`"", '-SkipNvim', '-SkipCacheClear')
 
         $res.ExitCode | Should -Be 0
         $upgradeCalls = @($res.Calls | Where-Object { $_ -match '^upgrade\s' })
@@ -549,7 +549,7 @@ Upgradable Tool     Fake.Upgradable             1.0.0          2.0.0      winget
         $res = Invoke-StubbedScript `
             -ScriptPath $script:updateScript `
             -FixtureDir $fixture `
-            -Arguments @('-ManifestPath', "`"$manifest`"", '-SkipNvim', '-SkipYazi', '-SkipCacheClear', '-WhatIf')
+            -Arguments @('-ManifestPath', "`"$manifest`"", '-SkipNvim', '-SkipCacheClear', '-WhatIf')
 
         $res.ExitCode | Should -Be 0
         @($res.Calls | Where-Object { $_ -match '^upgrade\s' }).Count | Should -Be 0
