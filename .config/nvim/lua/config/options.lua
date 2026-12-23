@@ -56,8 +56,9 @@ o.mouse = 'a'
 o.clipboard = 'unnamedplus'
 o.completeopt = { 'menu', 'menuone', 'noselect' }
 
--- Copy-only OSC 52 clipboard over SSH (avoids paste hangs in Windows Terminal)
-if vim.env.SSH_TTY or vim.env.SSH_CONNECTION then
+-- Copy-only OSC 52 clipboard over SSH (avoids paste hangs in Windows Terminal).
+-- Rex shells are spawned by its server, not sshd, so SSH_* is never set there.
+if vim.env.SSH_TTY or vim.env.SSH_CONNECTION or vim.env.TERM_PROGRAM == 'rex' then
   local osc52 = require('vim.ui.clipboard.osc52')
   local cache = {}
   local function copy(reg)
